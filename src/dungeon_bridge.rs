@@ -1010,10 +1010,7 @@ pub static ACTIONS: Table<Action> = Table::new(build_actions);
 pub static TKEY: Table<usize> = Table::new(build_tkey);
 pub static TRAVEL: Table<TravelOp> = Table::new(build_travel);
 
-// The raw tables are never written, except that the unconverted main.rs ORs
-// COND_FORCED bits into `conditions` at startup. Converted code never relies
-// on those bits (it uses `advent::forced` instead), so it does not matter
-// whether CONDITIONS is built before or after that happens.
+// The raw tables are never written after startup.
 
 fn text(p: *const c_char) -> Option<&'static str> {
     if p.is_null() {
@@ -1128,8 +1125,7 @@ fn build_hints() -> Vec<Hint> {
 }
 
 fn build_conditions() -> Vec<i32> {
-    // SAFETY: see the note above `text`; main.rs only writes this table
-    // before entering the game loop, and never concurrently.
+    // SAFETY: read-only access to a table nothing writes.
     let t = unsafe { &*addr_of!(raw::conditions) };
     t.iter().map(|&c| c as i32).collect()
 }

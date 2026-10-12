@@ -9,8 +9,9 @@ use std::ptr::addr_of_mut;
 
 use super::advent::*;
 use super::dungeon_bridge::*;
+use super::actions;
 use super::globals;
-use super::misc::{self, Arg};
+use super::misc::{self, bug, Arg};
 
 /// The C layout of `CommandWord`.
 #[repr(C)]
@@ -244,8 +245,8 @@ pub extern "C" fn tstbit(mask: c_int, bit: c_int) -> bool {
     mask & (1 << bit) != 0
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn bug(num: c_uint, error_string: *const c_char) -> ! {
+#[export_name = "bug"]
+pub unsafe extern "C" fn bug_shim(num: c_uint, error_string: *const c_char) -> ! {
     let name = c_str(error_string).unwrap_or_default();
     eprintln!("Fatal error {num}, {name}.");
     exit(1)
@@ -254,4 +255,46 @@ pub unsafe extern "C" fn bug(num: c_uint, error_string: *const c_char) -> ! {
 #[no_mangle]
 pub unsafe extern "C" fn state_change(obj: Obj, state: c_int) {
     misc::state_change(game(), obj, state);
+}
+
+/// Run the unconverted `actions::action` on the caller's game.
+///
+/// The legacy code works on `globals::game`, so the caller's game is moved
+/// into the static for the duration of the call and moved back afterwards.
+/// No reference to the static is held across the call.
+pub fn action(game: &mut Game, command: &Command) -> PhaseCode {
+    let blank_word = command_word_t {
+        raw: [0; LINESIZE],
+        id: 0,
+        type_0: 0,
+    };
+    let mut c = command_t {
+        part: 0,
+        word: [blank_word; 2],
+        verb: 0,
+        obj: 0,
+        state: 0,
+    };
+    command_from_rust(command, &mut c);
+
+    // SAFETY: nothing else references the static between calls; `game` is
+    // a unique reference, so the swaps cannot overlap it.
+    let code = unsafe {
+        let stat = addr_of_mut!(globals::game);
+        std::ptr::swap(game, stat);
+        let code = actions::action(c);
+        std::ptr::swap(game, stat);
+        code
+    };
+    match code {
+        0 => PhaseCode::Terminate,
+        1 => PhaseCode::Move,
+        2 => PhaseCode::Top,
+        3 => PhaseCode::ClearObj,
+        4 => PhaseCode::CheckHint,
+        5 => PhaseCode::Word2,
+        6 => PhaseCode::Unknown,
+        7 => PhaseCode::DwarfWake,
+        _ => bug(BugType::ActionReturnedPhaseCodeBeyondEndOfSwitch),
+    }
 }

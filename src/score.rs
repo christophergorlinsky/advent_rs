@@ -100,7 +100,7 @@ pub fn score(game: &Game, mode: Termination) -> Score {
 
     // Deduct for hints/turns/saves. Hints < 4 are special; see database desc.
     for (hint, &hinted) in HINTS.iter().zip(&game.hinted) {
-        if hinted != 0 {
+        if hinted {
             points -= hint.penalty;
         }
     }

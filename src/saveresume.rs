@@ -238,6 +238,11 @@ impl Writer {
     fn i32s(&mut self, vs: &[i32]) {
         vs.iter().for_each(|&v| self.i32(v));
     }
+
+    /// Booleans stored as C ints.
+    fn bools_as_i32s(&mut self, bs: &[bool]) {
+        bs.iter().for_each(|&b| self.i32(i32::from(b)));
+    }
 }
 
 /// Reads values in the save file's encoding.
@@ -263,6 +268,11 @@ impl Reader<'_> {
 
     fn i32s(&mut self, vs: &mut [i32]) {
         vs.iter_mut().for_each(|v| *v = self.i32());
+    }
+
+    /// Booleans stored as C ints.
+    fn bools_from_i32s(&mut self, bs: &mut [bool]) {
+        bs.iter_mut().for_each(|b| *b = self.i32() != 0);
     }
 }
 
@@ -311,13 +321,13 @@ fn write_game(w: &mut Writer, game: &Game) {
     w.0.extend([0, 0]); // padding to align the arrays
     w.i32s(&game.abbrev);
     w.i32s(&game.atloc);
-    w.i32s(&game.dseen);
+    w.bools_as_i32s(&game.dseen);
     w.i32s(&game.dloc);
     w.i32s(&game.odloc);
     w.i32s(&game.fixed);
     w.i32s(&game.link);
     w.i32s(&game.place);
-    w.i32s(&game.hinted);
+    w.bools_as_i32s(&game.hinted);
     w.i32s(&game.hintlc);
     w.i32s(&game.prop);
 }
@@ -374,13 +384,13 @@ fn read_game(r: &mut Reader) -> Option<Game> {
     r.bytes::<2>(); // padding
     r.i32s(&mut game.abbrev);
     r.i32s(&mut game.atloc);
-    r.i32s(&mut game.dseen);
+    r.bools_from_i32s(&mut game.dseen);
     r.i32s(&mut game.dloc);
     r.i32s(&mut game.odloc);
     r.i32s(&mut game.fixed);
     r.i32s(&mut game.link);
     r.i32s(&mut game.place);
-    r.i32s(&mut game.hinted);
+    r.bools_from_i32s(&mut game.hinted);
     r.i32s(&mut game.hintlc);
     r.i32s(&mut game.prop);
     Some(game)

@@ -428,6 +428,11 @@ pub fn move_object(game: &mut Game, object: Obj, where_: Loc) {
     drop(game, object, where_);
 }
 
+/// Get rid of an object by putting it in LOC_NOWHERE.
+pub fn destroy(game: &mut Game, object: Obj) {
+    move_object(game, object, LOC_NOWHERE);
+}
+
 /// The same as move_object(), except it returns a value used to set up the
 /// negated game.prop values for the repository objects.
 ///
@@ -533,6 +538,11 @@ fn get_next_lcg_value(game: &mut Game) -> i32 {
 /// Return a random integer from [0, range).
 pub fn randrange(game: &mut Game, range: i32) -> i32 {
     (i64::from(range) * i64::from(get_next_lcg_value(game)) / LCG_M) as i32
+}
+
+/// True `n`% of the time (n an integer from 0 to 100).
+pub fn pct(game: &mut Game, n: i32) -> bool {
+    randrange(game, 100) < n
 }
 
 /// Report an internal error and exit.

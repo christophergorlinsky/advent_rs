@@ -1,2737 +1,1322 @@
-#![allow(
-    dead_code,
-    non_camel_case_types,
-    non_snake_case,
-    non_upper_case_globals,
-    unused_assignments,
-    unused_mut
-)]
-#![feature(extern_types, raw_ref_op)]
-#[macro_use]
-extern crate c2rust_bitfields;
-#[allow(unused_imports)]
-use ::advent_rs;
-pub use advent_rs::src::advent::Game as game_t;
-use advent_rs::src::globals::game;
-use advent_rs::src::misc::{drop as drop_0, randrange};
+//! MAIN PROGRAM
+//!
+//! Adventure (rev 2: 20 treasures)
+//!
+//! History: Original idea & 5-treasure version (adventures) by Willie Crowther
+//!          15-treasure version (adventure) by Don Woods, April-June 1977
+//!          20-treasure version (rev 2) by Don Woods, August 1978
+//!          Errata fixed: 78/12/25
+//!          Revived 2017 as Open Adventure.
+
+use std::fs::File;
+use std::io::Write;
+
+use advent_rs::src::advent::*;
+use advent_rs::src::c_shims::action;
+use advent_rs::src::dungeon_bridge::*;
 use advent_rs::src::init::initialise;
-use advent_rs::src::score::{terminate};
-use advent_rs::src::advent::{ScoreBonus, Termination};
+use advent_rs::src::misc::*;
 use advent_rs::src::saveresume::restore;
-extern "C" {
-    pub type _IO_wide_data;
-    pub type _IO_codecvt;
-    pub type _IO_marker;
-    fn exit(__status: ::core::ffi::c_int) -> !;
-    static mut stderr: *mut FILE;
-    static mut stdout: *mut FILE;
-    fn setvbuf(
-        __stream: *mut FILE,
-        __buf: *mut ::core::ffi::c_char,
-        __modes: ::core::ffi::c_int,
-        __n: size_t,
-    ) -> ::core::ffi::c_int;
-    fn fflush(__stream: *mut FILE) -> ::core::ffi::c_int;
-    fn fopen(
-        __filename: *const ::core::ffi::c_char,
-        __modes: *const ::core::ffi::c_char,
-    ) -> *mut FILE;
-    fn fprintf(
-        __stream: *mut FILE,
-        __format: *const ::core::ffi::c_char,
-        ...
-    ) -> ::core::ffi::c_int;
-    static mut optarg: *mut ::core::ffi::c_char;
-    fn getopt(
-        ___argc: ::core::ffi::c_int,
-        ___argv: *const *mut ::core::ffi::c_char,
-        __shortopts: *const ::core::ffi::c_char,
-    ) -> ::core::ffi::c_int;
-    fn signal(__sig: ::core::ffi::c_int, __handler: __sighandler_t) -> __sighandler_t;
-    fn strncpy(
-        __dest: *mut ::core::ffi::c_char,
-        __src: *const ::core::ffi::c_char,
-        __n: size_t,
-    ) -> *mut ::core::ffi::c_char;
-    fn strncasecmp(
-        __s1: *const ::core::ffi::c_char,
-        __s2: *const ::core::ffi::c_char,
-        __n: size_t,
-    ) -> ::core::ffi::c_int;
-    fn __ctype_toupper_loc() -> *mut *const __int32_t;
-    static locations: [location_t; 0];
-    static objects: [object_t; 0];
-    static mut arbitrary_messages: [*const ::core::ffi::c_char; 0];
-    static turn_thresholds: [turn_threshold_t; 0];
-    static obituaries: [obituary_t; 0];
-    static hints: [hint_t; 0];
-    static mut conditions: [::core::ffi::c_long; 0];
-    static travel: [travelop_t; 0];
-    static tkey: [::core::ffi::c_long; 0];
-    fn get_command_input(_: *mut command_t) -> bool;
-    fn clear_command(_: *mut command_t);
-    fn speak(_: *const ::core::ffi::c_char, ...);
-    fn sspeak(msg: ::core::ffi::c_int, ...);
-    fn pspeak(_: vocab_t, _: speaktype, _: bool, _: ::core::ffi::c_int, ...);
-    fn rspeak(_: vocab_t, ...);
-    fn yes(
-        _: *const ::core::ffi::c_char,
-        _: *const ::core::ffi::c_char,
-        _: *const ::core::ffi::c_char,
-    ) -> bool;
-    fn juggle(_: obj_t);
-    #[link_name = "move"]
-    fn move_0(_: obj_t, _: loc_t);
-    fn put(_: obj_t, _: ::core::ffi::c_int, _: ::core::ffi::c_int) -> loc_t;
-    fn carry(_: obj_t, _: loc_t);
-    fn atdwrf(_: loc_t) -> ::core::ffi::c_int;
-    fn tstbit(_: ::core::ffi::c_int, _: ::core::ffi::c_int) -> bool;
-    fn action(_: command_t) -> phase_codes_t;
-    fn state_change(_: obj_t, _: ::core::ffi::c_int);
-    fn bug(_: bugtype, _: *const ::core::ffi::c_char) -> !;
+use advent_rs::src::score::terminate;
+
+/// Command-line options.
+struct Options {
+    logfile: Option<File>,
+    oldstyle: bool,
+    restore_file: Option<File>,
 }
-pub type size_t = usize;
-pub type __int32_t = i32;
-pub type __uint64_t = u64;
-pub type __off_t = ::core::ffi::c_long;
-pub type __off64_t = ::core::ffi::c_long;
-pub type int32_t = __int32_t;
-#[derive(Copy, Clone, BitfieldStruct)]
-#[repr(C)]
-pub struct _IO_FILE {
-    pub _flags: ::core::ffi::c_int,
-    pub _IO_read_ptr: *mut ::core::ffi::c_char,
-    pub _IO_read_end: *mut ::core::ffi::c_char,
-    pub _IO_read_base: *mut ::core::ffi::c_char,
-    pub _IO_write_base: *mut ::core::ffi::c_char,
-    pub _IO_write_ptr: *mut ::core::ffi::c_char,
-    pub _IO_write_end: *mut ::core::ffi::c_char,
-    pub _IO_buf_base: *mut ::core::ffi::c_char,
-    pub _IO_buf_end: *mut ::core::ffi::c_char,
-    pub _IO_save_base: *mut ::core::ffi::c_char,
-    pub _IO_backup_base: *mut ::core::ffi::c_char,
-    pub _IO_save_end: *mut ::core::ffi::c_char,
-    pub _markers: *mut _IO_marker,
-    pub _chain: *mut _IO_FILE,
-    pub _fileno: ::core::ffi::c_int,
-    #[bitfield(name = "_flags2", ty = "::core::ffi::c_int", bits = "0..=23")]
-    pub _flags2: [u8; 3],
-    pub _short_backupbuf: [::core::ffi::c_char; 1],
-    pub _old_offset: __off_t,
-    pub _cur_column: ::core::ffi::c_ushort,
-    pub _vtable_offset: ::core::ffi::c_schar,
-    pub _shortbuf: [::core::ffi::c_char; 1],
-    pub _lock: *mut ::core::ffi::c_void,
-    pub _offset: __off64_t,
-    pub _codecvt: *mut _IO_codecvt,
-    pub _wide_data: *mut _IO_wide_data,
-    pub _freeres_list: *mut _IO_FILE,
-    pub _freeres_buf: *mut ::core::ffi::c_void,
-    pub _prevchain: *mut *mut _IO_FILE,
-    pub _mode: ::core::ffi::c_int,
-    pub _unused3: ::core::ffi::c_int,
-    pub _total_written: __uint64_t,
-    pub _unused2: [::core::ffi::c_char; 8],
+
+fn usage(program: &str) -> ! {
+    eprintln!("Usage: {program} [-l logfilename] [-o] [-r restorefilename]");
+    eprintln!("        -l create a log file of your game named as specified'");
+    eprintln!("        -o 'oldstyle' (no prompt, no command editing, displays 'Initialising...')");
+    eprintln!("        -r restore from specified saved game file");
+    exit(1)
 }
-pub type _IO_lock_t = ();
-pub type FILE = _IO_FILE;
-pub type __sighandler_t = Option<unsafe extern "C" fn(::core::ffi::c_int) -> ()>;
-#[derive(Copy, Clone)]
-#[repr(C)]
-pub struct string_group_t {
-    pub strs: *mut *const ::core::ffi::c_char,
-    pub n: ::core::ffi::c_int,
-}
-#[derive(Copy, Clone)]
-#[repr(C)]
-pub struct object_t {
-    pub words: string_group_t,
-    pub inventory: *const ::core::ffi::c_char,
-    pub plac: ::core::ffi::c_int,
-    pub fixd: ::core::ffi::c_int,
-    pub is_treasure: bool,
-    pub descriptions: *mut *const ::core::ffi::c_char,
-    pub sounds: *mut *const ::core::ffi::c_char,
-    pub texts: *mut *const ::core::ffi::c_char,
-    pub changes: *mut *const ::core::ffi::c_char,
-}
-#[derive(Copy, Clone)]
-#[repr(C)]
-pub struct descriptions_t {
-    pub small: *const ::core::ffi::c_char,
-    pub big: *const ::core::ffi::c_char,
-}
-#[derive(Copy, Clone)]
-#[repr(C)]
-pub struct location_t {
-    pub description: descriptions_t,
-    pub sound: ::core::ffi::c_long,
-    pub loud: bool,
-}
-#[derive(Copy, Clone)]
-#[repr(C)]
-pub struct obituary_t {
-    pub query: *const ::core::ffi::c_char,
-    pub yes_response: *const ::core::ffi::c_char,
-}
-#[derive(Copy, Clone)]
-#[repr(C)]
-pub struct turn_threshold_t {
-    pub threshold: ::core::ffi::c_int,
-    pub point_loss: ::core::ffi::c_int,
-    pub message: *const ::core::ffi::c_char,
-}
-#[derive(Copy, Clone)]
-#[repr(C)]
-pub struct hint_t {
-    pub number: ::core::ffi::c_int,
-    pub turns: ::core::ffi::c_int,
-    pub penalty: ::core::ffi::c_int,
-    pub question: *const ::core::ffi::c_char,
-    pub hint: *const ::core::ffi::c_char,
-}
-pub type condtype_t = ::core::ffi::c_uint;
-pub const cond_not: condtype_t = 4;
-pub const cond_with: condtype_t = 3;
-pub const cond_carry: condtype_t = 2;
-pub const cond_pct: condtype_t = 1;
-pub const cond_goto: condtype_t = 0;
-pub type desttype_t = ::core::ffi::c_uint;
-pub const dest_speak: desttype_t = 2;
-pub const dest_special: desttype_t = 1;
-pub const dest_goto: desttype_t = 0;
-#[derive(Copy, Clone)]
-#[repr(C)]
-pub struct travelop_t {
-    pub motion: ::core::ffi::c_long,
-    pub condtype: ::core::ffi::c_long,
-    pub condarg1: ::core::ffi::c_long,
-    pub condarg2: ::core::ffi::c_long,
-    pub desttype: desttype_t,
-    pub destval: ::core::ffi::c_long,
-    pub nodwarves: bool,
-    pub stop: bool,
-}
-pub type arbitrary_messages_refs = ::core::ffi::c_uint;
-pub const NUMERIC_REQUIRED: arbitrary_messages_refs = 208;
-pub const GO_UNNEEDED: arbitrary_messages_refs = 207;
-pub const TWIST_TURN: arbitrary_messages_refs = 206;
-pub const VERSION_SKEW: arbitrary_messages_refs = 205;
-pub const RESUME_ABANDON: arbitrary_messages_refs = 204;
-pub const RESUME_HELP: arbitrary_messages_refs = 203;
-pub const OFF_SCALE: arbitrary_messages_refs = 202;
-pub const NO_HIGHER: arbitrary_messages_refs = 201;
-pub const NEXT_HIGHER: arbitrary_messages_refs = 200;
-pub const TOTAL_SCORE: arbitrary_messages_refs = 199;
-pub const HINT_COST: arbitrary_messages_refs = 198;
-pub const SUSPEND_WARNING: arbitrary_messages_refs = 197;
-pub const GARNERED_POINTS: arbitrary_messages_refs = 196;
-pub const OKEY_DOKEY: arbitrary_messages_refs = 195;
-pub const DO_WHAT: arbitrary_messages_refs = 194;
-pub const NO_SEE: arbitrary_messages_refs = 193;
-pub const WHAT_DO: arbitrary_messages_refs = 192;
-pub const DONT_KNOW: arbitrary_messages_refs = 191;
-pub const NONE_HIT: arbitrary_messages_refs = 190;
-pub const ONE_HIT: arbitrary_messages_refs = 189;
-pub const MULTIPLE_HITS: arbitrary_messages_refs = 188;
-pub const THROWN_KNIVES: arbitrary_messages_refs = 187;
-pub const WATERS_CRASHING: arbitrary_messages_refs = 186;
-pub const FOREST_QUERY: arbitrary_messages_refs = 185;
-pub const UPSTREAM_DOWNSTREAM: arbitrary_messages_refs = 184;
-pub const TOOK_LONG: arbitrary_messages_refs = 183;
-pub const NOT_BRIGHT: arbitrary_messages_refs = 182;
-pub const FEW_DROPS: arbitrary_messages_refs = 181;
-pub const BIRD_CRAP: arbitrary_messages_refs = 180;
-pub const TOTAL_ROAR: arbitrary_messages_refs = 179;
-pub const LOUD_ROAR: arbitrary_messages_refs = 178;
-pub const DULL_RUMBLING: arbitrary_messages_refs = 177;
-pub const SNAKES_HISSING: arbitrary_messages_refs = 176;
-pub const MURMURING_SNORING: arbitrary_messages_refs = 175;
-pub const NO_MEANING: arbitrary_messages_refs = 174;
-pub const STREAM_SPLASHES: arbitrary_messages_refs = 173;
-pub const WIND_WHISTLES: arbitrary_messages_refs = 172;
-pub const STREAM_GURGLES: arbitrary_messages_refs = 171;
-pub const ALL_SILENT: arbitrary_messages_refs = 170;
-pub const RUG_RETURNS: arbitrary_messages_refs = 169;
-pub const RUG_GOES: arbitrary_messages_refs = 168;
-pub const FLAP_ARMS: arbitrary_messages_refs = 167;
-pub const RUG_NOTHING2: arbitrary_messages_refs = 166;
-pub const RUG_NOTHING1: arbitrary_messages_refs = 165;
-pub const RUG_HOVERS: arbitrary_messages_refs = 164;
-pub const RUG_SETTLES: arbitrary_messages_refs = 163;
-pub const RUG_WIGGLES: arbitrary_messages_refs = 162;
-pub const RUG_RISES: arbitrary_messages_refs = 161;
-pub const GEM_FITS: arbitrary_messages_refs = 160;
-pub const DOUGHNUT_HOLES: arbitrary_messages_refs = 159;
-pub const URN_GENIES: arbitrary_messages_refs = 158;
-pub const URN_NOBUDGE: arbitrary_messages_refs = 157;
-pub const URN_NOPOUR: arbitrary_messages_refs = 156;
-pub const FULL_URN: arbitrary_messages_refs = 155;
-pub const OIL_URN: arbitrary_messages_refs = 154;
-pub const WATER_URN: arbitrary_messages_refs = 153;
-pub const NECKLACE_FLY: arbitrary_messages_refs = 152;
-pub const CAGE_FLY: arbitrary_messages_refs = 151;
-pub const FREE_FLY: arbitrary_messages_refs = 150;
-pub const OGRE_PANIC2: arbitrary_messages_refs = 149;
-pub const OGRE_PANIC1: arbitrary_messages_refs = 148;
-pub const OGRE_DODGE: arbitrary_messages_refs = 147;
-pub const OGRE_FULL: arbitrary_messages_refs = 146;
-pub const THIS_ACCEPTABLE: arbitrary_messages_refs = 145;
-pub const PROD_DWARF: arbitrary_messages_refs = 144;
-pub const HAND_PASSTHROUGH: arbitrary_messages_refs = 143;
-pub const DONT_UNDERSTAND: arbitrary_messages_refs = 142;
-pub const WAYOUT_CLUE: arbitrary_messages_refs = 141;
-pub const CLUE_QUERY: arbitrary_messages_refs = 140;
-pub const REMOVE_MESSAGE: arbitrary_messages_refs = 139;
-pub const MISSING_BATTERIES: arbitrary_messages_refs = 138;
-pub const REPLACE_BATTERIES: arbitrary_messages_refs = 137;
-pub const GET_BATTERIES: arbitrary_messages_refs = 136;
-pub const PIRATE_SPOTTED: arbitrary_messages_refs = 135;
-pub const PLEASE_ANSWER: arbitrary_messages_refs = 134;
-pub const LAMP_OUT: arbitrary_messages_refs = 133;
-pub const LAMP_DIM: arbitrary_messages_refs = 132;
-pub const TROLL_VICES: arbitrary_messages_refs = 131;
-pub const WANT_HINT: arbitrary_messages_refs = 130;
-pub const NO_LOCKSITE: arbitrary_messages_refs = 129;
-pub const CHAIN_LOCKED: arbitrary_messages_refs = 128;
-pub const CHAIN_UNLOCKED: arbitrary_messages_refs = 127;
-pub const STILL_LOCKED: arbitrary_messages_refs = 126;
-pub const BEAR_CHAINED: arbitrary_messages_refs = 125;
-pub const ALREADY_DEAD: arbitrary_messages_refs = 124;
-pub const BEAR_CONFUSED: arbitrary_messages_refs = 123;
-pub const BEAR_HANDS: arbitrary_messages_refs = 122;
-pub const BRIDGE_GONE: arbitrary_messages_refs = 121;
-pub const TROLL_BLOCKS: arbitrary_messages_refs = 120;
-pub const TROLL_SATISFIED: arbitrary_messages_refs = 119;
-pub const TROLL_RETURNS: arbitrary_messages_refs = 118;
-pub const ROCKY_TROLL: arbitrary_messages_refs = 117;
-pub const BRIEF_CONFIRM: arbitrary_messages_refs = 116;
-pub const BIRD_BURNT: arbitrary_messages_refs = 115;
-pub const NASTY_DRAGON: arbitrary_messages_refs = 114;
-pub const DRAGON_SCALES: arbitrary_messages_refs = 113;
-pub const WELL_POINTLESS: arbitrary_messages_refs = 112;
-pub const START_OVER: arbitrary_messages_refs = 111;
-pub const SHELL_IMPERVIOUS: arbitrary_messages_refs = 110;
-pub const DWARF_SMOKE: arbitrary_messages_refs = 109;
-pub const TOO_FAR: arbitrary_messages_refs = 108;
-pub const NOT_KNOWHOW: arbitrary_messages_refs = 107;
-pub const BEYOND_POWER: arbitrary_messages_refs = 106;
-pub const SHATTER_VASE: arbitrary_messages_refs = 105;
-pub const FILL_INVALID: arbitrary_messages_refs = 104;
-pub const WITHOUT_SUSPENDS: arbitrary_messages_refs = 103;
-pub const TAME_BEAR: arbitrary_messages_refs = 102;
-pub const NOT_CONNECTED: arbitrary_messages_refs = 101;
-pub const NEEDED_NEARBY: arbitrary_messages_refs = 100;
-pub const UNHAPPY_BIRD: arbitrary_messages_refs = 99;
-pub const DWARVES_AWAKEN: arbitrary_messages_refs = 98;
-pub const SPLATTER_MESSAGE: arbitrary_messages_refs = 97;
-pub const DEFEAT_MESSAGE: arbitrary_messages_refs = 96;
-pub const VICTORY_MESSAGE: arbitrary_messages_refs = 95;
-pub const CAVE_CLOSED: arbitrary_messages_refs = 94;
-pub const DEATH_CLOSING: arbitrary_messages_refs = 93;
-pub const EXIT_CLOSED: arbitrary_messages_refs = 92;
-pub const CAVE_CLOSING: arbitrary_messages_refs = 91;
-pub const PIRATE_POUNCES: arbitrary_messages_refs = 90;
-pub const PIRATE_RUSTLES: arbitrary_messages_refs = 89;
-pub const WAY_BLOCKED: arbitrary_messages_refs = 88;
-pub const OYSTER_OPENS: arbitrary_messages_refs = 87;
-pub const PEARL_FALLS: arbitrary_messages_refs = 86;
-pub const OYSTER_OPENER: arbitrary_messages_refs = 85;
-pub const CLAM_OPENER: arbitrary_messages_refs = 84;
-pub const DROP_OYSTER: arbitrary_messages_refs = 83;
-pub const OYSTER_BLOCKER: arbitrary_messages_refs = 82;
-pub const CLAM_BLOCKER: arbitrary_messages_refs = 81;
-pub const MUST_DROP: arbitrary_messages_refs = 80;
-pub const KNIVES_VANISH: arbitrary_messages_refs = 79;
-pub const DEEP_ROOTS: arbitrary_messages_refs = 78;
-pub const SHAKING_LEAVES: arbitrary_messages_refs = 77;
-pub const RUSTY_DOOR: arbitrary_messages_refs = 76;
-pub const RIDICULOUS_ATTEMPT: arbitrary_messages_refs = 75;
-pub const NO_LIQUID: arbitrary_messages_refs = 74;
-pub const BOTTLE_FULL: arbitrary_messages_refs = 73;
-pub const NO_CONTAINER: arbitrary_messages_refs = 72;
-pub const REALLY_MAD: arbitrary_messages_refs = 71;
-pub const NOTHING_EDIBLE: arbitrary_messages_refs = 70;
-pub const BIRD_DEVOURED: arbitrary_messages_refs = 69;
-pub const BIRD_PINING: arbitrary_messages_refs = 68;
-pub const NOW_HOLDING: arbitrary_messages_refs = 67;
-pub const NO_CARRY: arbitrary_messages_refs = 66;
-pub const NO_CROSS: arbitrary_messages_refs = 65;
-pub const CROSS_BRIDGE: arbitrary_messages_refs = 64;
-pub const DONT_FIT: arbitrary_messages_refs = 63;
-pub const YOU_HAVEIT: arbitrary_messages_refs = 62;
-pub const GRATE_NOWAY: arbitrary_messages_refs = 61;
-pub const CARRY_LIMIT: arbitrary_messages_refs = 60;
-pub const FORGOT_PATH: arbitrary_messages_refs = 59;
-pub const WHICH_WAY: arbitrary_messages_refs = 58;
-pub const CANT_POUR: arbitrary_messages_refs = 57;
-pub const GROUND_WET: arbitrary_messages_refs = 56;
-pub const PECULIAR_NOTHING: arbitrary_messages_refs = 55;
-pub const THANKS_DELICIOUS: arbitrary_messages_refs = 54;
-pub const LOST_APPETITE: arbitrary_messages_refs = 53;
-pub const FEET_WET: arbitrary_messages_refs = 52;
-pub const REQUIRES_DYNAMITE: arbitrary_messages_refs = 51;
-pub const WELCOME_YOU: arbitrary_messages_refs = 50;
-pub const HUH_MAN: arbitrary_messages_refs = 49;
-pub const OGRE_SNARL: arbitrary_messages_refs = 48;
-pub const NEARBY: arbitrary_messages_refs = 47;
-pub const NEED_DETAIL: arbitrary_messages_refs = 46;
-pub const FOLLOW_STREAM: arbitrary_messages_refs = 45;
-pub const FUTILE_CRAWL: arbitrary_messages_refs = 44;
-pub const CANNOT_UNLOCK: arbitrary_messages_refs = 43;
-pub const OK_MAN: arbitrary_messages_refs = 42;
-pub const TWO_WORDS: arbitrary_messages_refs = 41;
-pub const BAD_DIRECTION: arbitrary_messages_refs = 40;
-pub const BARE_HANDS_QUERY: arbitrary_messages_refs = 39;
-pub const DWARF_DODGES: arbitrary_messages_refs = 38;
-pub const KILLED_DWARF: arbitrary_messages_refs = 37;
-pub const SNAKE_WARNING: arbitrary_messages_refs = 36;
-pub const BIRD_DEAD: arbitrary_messages_refs = 35;
-pub const NO_TARGET: arbitrary_messages_refs = 34;
-pub const WHERE_QUERY: arbitrary_messages_refs = 33;
-pub const NOTHING_HAPPENS: arbitrary_messages_refs = 32;
-pub const BEAR_BLOCKS: arbitrary_messages_refs = 31;
-pub const ALREADY_UNLOCKED: arbitrary_messages_refs = 30;
-pub const ALREADY_LOCKED: arbitrary_messages_refs = 29;
-pub const NOT_LOCKABLE: arbitrary_messages_refs = 28;
-pub const NO_LOCK: arbitrary_messages_refs = 27;
-pub const NO_KEYS: arbitrary_messages_refs = 26;
-pub const BIRD_ATTACKS: arbitrary_messages_refs = 25;
-pub const ARENT_CARRYING: arbitrary_messages_refs = 24;
-pub const NOTHING_LOCKED: arbitrary_messages_refs = 23;
-pub const CANNOT_CARRY: arbitrary_messages_refs = 22;
-pub const BIRD_EVADES: arbitrary_messages_refs = 21;
-pub const YOU_JOKING: arbitrary_messages_refs = 20;
-pub const ALREADY_CARRYING: arbitrary_messages_refs = 19;
-pub const PIT_FALL: arbitrary_messages_refs = 18;
-pub const REALLY_QUIT: arbitrary_messages_refs = 17;
-pub const W_IS_WEST: arbitrary_messages_refs = 16;
-pub const PITCH_DARK: arbitrary_messages_refs = 15;
-pub const NO_MORE_DETAIL: arbitrary_messages_refs = 14;
-pub const AM_GAME: arbitrary_messages_refs = 13;
-pub const CANT_APPLY: arbitrary_messages_refs = 12;
-pub const NO_INOUT_HERE: arbitrary_messages_refs = 11;
-pub const UNSURE_FACING: arbitrary_messages_refs = 10;
-pub const MISSES_YOU: arbitrary_messages_refs = 9;
-pub const GETS_YOU: arbitrary_messages_refs = 8;
-pub const SAYS_PLUGH: arbitrary_messages_refs = 7;
-pub const KNIFE_THROWN: arbitrary_messages_refs = 6;
-pub const DWARF_SINGLE: arbitrary_messages_refs = 5;
-pub const DWARF_PACK: arbitrary_messages_refs = 4;
-pub const DWARF_RAN: arbitrary_messages_refs = 3;
-pub const DWARF_BLOCK: arbitrary_messages_refs = 2;
-pub const CAVE_NEARBY: arbitrary_messages_refs = 1;
-pub const NO_MESSAGE: arbitrary_messages_refs = 0;
-pub type locations_refs = ::core::ffi::c_uint;
-pub const LOC_FOOF6: locations_refs = 184;
-pub const LOC_FOOF5: locations_refs = 183;
-pub const LOC_FOOF4: locations_refs = 182;
-pub const LOC_FOOF3: locations_refs = 181;
-pub const LOC_FOOF2: locations_refs = 180;
-pub const LOC_FOOF1: locations_refs = 179;
-pub const LOC_GRUESOME: locations_refs = 178;
-pub const LOC_REACHDEAD: locations_refs = 177;
-pub const LOC_CLIFFLEDGE: locations_refs = 176;
-pub const LOC_CLIFFTOP: locations_refs = 175;
-pub const LOC_FOOTSLIP: locations_refs = 174;
-pub const LOC_CLIFFACE: locations_refs = 173;
-pub const LOC_CLIFFBASE: locations_refs = 172;
-pub const LOC_STEEP: locations_refs = 171;
-pub const LOC_TREACHEROUS: locations_refs = 170;
-pub const LOC_RESNORTH: locations_refs = 169;
-pub const LOC_RESBOTTOM: locations_refs = 168;
-pub const LOC_LEDGE: locations_refs = 167;
-pub const LOC_FOREST22: locations_refs = 166;
-pub const LOC_FOREST21: locations_refs = 165;
-pub const LOC_FOREST20: locations_refs = 164;
-pub const LOC_FOREST19: locations_refs = 163;
-pub const LOC_FOREST18: locations_refs = 162;
-pub const LOC_FOREST17: locations_refs = 161;
-pub const LOC_FOREST16: locations_refs = 160;
-pub const LOC_FOREST15: locations_refs = 159;
-pub const LOC_FOREST14: locations_refs = 158;
-pub const LOC_FOREST13: locations_refs = 157;
-pub const LOC_FOREST12: locations_refs = 156;
-pub const LOC_FOREST11: locations_refs = 155;
-pub const LOC_FOREST10: locations_refs = 154;
-pub const LOC_FOREST9: locations_refs = 153;
-pub const LOC_FOREST8: locations_refs = 152;
-pub const LOC_FOREST7: locations_refs = 151;
-pub const LOC_FOREST6: locations_refs = 150;
-pub const LOC_FOREST5: locations_refs = 149;
-pub const LOC_FOREST4: locations_refs = 148;
-pub const LOC_FOREST3: locations_refs = 147;
-pub const LOC_FOREST2: locations_refs = 146;
-pub const LOC_FOREST1: locations_refs = 145;
-pub const LOC_STOREROOM: locations_refs = 144;
-pub const LOC_LARGE: locations_refs = 143;
-pub const LOC_BADDIRECTION: locations_refs = 142;
-pub const LOC_ROUGHHEWN: locations_refs = 141;
-pub const LOC_DEADEND13: locations_refs = 140;
-pub const LOC_DIFFERENT11: locations_refs = 139;
-pub const LOC_DIFFERENT10: locations_refs = 138;
-pub const LOC_DIFFERENT9: locations_refs = 137;
-pub const LOC_DIFFERENT8: locations_refs = 136;
-pub const LOC_DIFFERENT7: locations_refs = 135;
-pub const LOC_DIFFERENT6: locations_refs = 134;
-pub const LOC_DIFFERENT5: locations_refs = 133;
-pub const LOC_DIFFERENT4: locations_refs = 132;
-pub const LOC_DIFFERENT3: locations_refs = 131;
-pub const LOC_BARRENROOM: locations_refs = 130;
-pub const LOC_BARRENFRONT: locations_refs = 129;
-pub const LOC_LIMESTONE: locations_refs = 128;
-pub const LOC_BOULDERS2: locations_refs = 127;
-pub const LOC_BREATHTAKING: locations_refs = 126;
-pub const LOC_WARMWALLS: locations_refs = 125;
-pub const LOC_FORK: locations_refs = 124;
-pub const LOC_CORRIDOR: locations_refs = 123;
-pub const LOC_NECHASM: locations_refs = 122;
-pub const LOC_SECRET6: locations_refs = 121;
-pub const LOC_SECRET5: locations_refs = 120;
-pub const LOC_SECRET4: locations_refs = 119;
-pub const LOC_WINDING: locations_refs = 118;
-pub const LOC_SWCHASM: locations_refs = 117;
-pub const LOC_SW: locations_refs = 116;
-pub const LOC_NE: locations_refs = 115;
-pub const LOC_DEADEND12: locations_refs = 114;
-pub const LOC_RESERVOIR: locations_refs = 113;
-pub const LOC_DIFFERENT2: locations_refs = 112;
-pub const LOC_TOPSTALACTITE: locations_refs = 111;
-pub const LOC_WINDOW2: locations_refs = 110;
-pub const LOC_MIRRORCANYON: locations_refs = 109;
-pub const LOC_WITTSEND: locations_refs = 108;
-pub const LOC_DIFFERENT1: locations_refs = 107;
-pub const LOC_ANTEROOM: locations_refs = 106;
-pub const LOC_CULDESAC: locations_refs = 105;
-pub const LOC_SLOPING1: locations_refs = 104;
-pub const LOC_SHELLROOM: locations_refs = 103;
-pub const LOC_ARCHED: locations_refs = 102;
-pub const LOC_DARKROOM: locations_refs = 101;
-pub const LOC_PLOVER: locations_refs = 100;
-pub const LOC_ALCOVE: locations_refs = 99;
-pub const LOC_MISTY: locations_refs = 98;
-pub const LOC_ORIENTAL: locations_refs = 97;
-pub const LOC_SOFTROOM: locations_refs = 96;
-pub const LOC_WATERFALL: locations_refs = 95;
-pub const LOC_IMMENSE: locations_refs = 94;
-pub const LOC_CAVEIN: locations_refs = 93;
-pub const LOC_GIANTROOM: locations_refs = 92;
-pub const LOC_INCLINE: locations_refs = 91;
-pub const LOC_PLANTTOP: locations_refs = 90;
-pub const LOC_NOCLIMB: locations_refs = 89;
-pub const LOC_NARROW: locations_refs = 88;
-pub const LOC_ALIKE14: locations_refs = 87;
-pub const LOC_DEADEND11: locations_refs = 86;
-pub const LOC_DEADEND10: locations_refs = 85;
-pub const LOC_ALIKE13: locations_refs = 84;
-pub const LOC_ALIKE12: locations_refs = 83;
-pub const LOC_DEADEND9: locations_refs = 82;
-pub const LOC_DEADEND8: locations_refs = 81;
-pub const LOC_ALIKE11: locations_refs = 80;
-pub const LOC_SEWER: locations_refs = 79;
-pub const LOC_BOULDERS1: locations_refs = 78;
-pub const LOC_TALL: locations_refs = 77;
-pub const LOC_TIGHTPLACE: locations_refs = 76;
-pub const LOC_WIDEPLACE: locations_refs = 75;
-pub const LOC_SECRET3: locations_refs = 74;
-pub const LOC_DEADCRAWL: locations_refs = 73;
-pub const LOC_LOWROOM: locations_refs = 72;
-pub const LOC_THREEJUNCTION: locations_refs = 71;
-pub const LOC_SECRET2: locations_refs = 70;
-pub const LOC_SECRET1: locations_refs = 69;
-pub const LOC_SLAB: locations_refs = 68;
-pub const LOC_EASTEND: locations_refs = 67;
-pub const LOC_SWISSCHEESE: locations_refs = 66;
-pub const LOC_BEDQUILT: locations_refs = 65;
-pub const LOC_COMPLEX: locations_refs = 64;
-pub const LOC_DEADEND7: locations_refs = 63;
-pub const LOC_CROSSOVER: locations_refs = 62;
-pub const LOC_LONGWEST: locations_refs = 61;
-pub const LOC_LONGEAST: locations_refs = 60;
-pub const LOC_PARALLEL2: locations_refs = 59;
-pub const LOC_DEADEND6: locations_refs = 58;
-pub const LOC_PITBRINK: locations_refs = 57;
-pub const LOC_DEADEND5: locations_refs = 56;
-pub const LOC_ALIKE10: locations_refs = 55;
-pub const LOC_DEADEND4: locations_refs = 54;
-pub const LOC_ALIKE9: locations_refs = 53;
-pub const LOC_ALIKE8: locations_refs = 52;
-pub const LOC_ALIKE7: locations_refs = 51;
-pub const LOC_ALIKE6: locations_refs = 50;
-pub const LOC_ALIKE5: locations_refs = 49;
-pub const LOC_DEADEND3: locations_refs = 48;
-pub const LOC_DEADEND2: locations_refs = 47;
-pub const LOC_DEADEND1: locations_refs = 46;
-pub const LOC_ALIKE4: locations_refs = 45;
-pub const LOC_ALIKE3: locations_refs = 44;
-pub const LOC_ALIKE2: locations_refs = 43;
-pub const LOC_ALIKE1: locations_refs = 42;
-pub const LOC_MISTWEST: locations_refs = 41;
-pub const LOC_PARALLEL1: locations_refs = 40;
-pub const LOC_DUSTY: locations_refs = 39;
-pub const LOC_SMALLPIT: locations_refs = 38;
-pub const LOC_SMALLPITBRINK: locations_refs = 37;
-pub const LOC_BROKEN: locations_refs = 36;
-pub const LOC_WINDOW1: locations_refs = 35;
-pub const LOC_JUMBLE: locations_refs = 34;
-pub const LOC_Y2: locations_refs = 33;
-pub const LOC_SNAKEBLOCK: locations_refs = 32;
-pub const LOC_BUILDING1: locations_refs = 31;
-pub const LOC_WESTSIDE: locations_refs = 30;
-pub const LOC_SOUTHSIDE: locations_refs = 29;
-pub const LOC_FLOORHOLE: locations_refs = 28;
-pub const LOC_WESTBANK: locations_refs = 27;
-pub const LOC_CLIMBSTALK: locations_refs = 26;
-pub const LOC_WESTPIT: locations_refs = 25;
-pub const LOC_EASTPIT: locations_refs = 24;
-pub const LOC_WESTEND: locations_refs = 23;
-pub const LOC_DOME: locations_refs = 22;
-pub const LOC_NOMAKE: locations_refs = 21;
-pub const LOC_NECKBROKE: locations_refs = 20;
-pub const LOC_KINGHALL: locations_refs = 19;
-pub const LOC_NUGGET: locations_refs = 18;
-pub const LOC_EASTBANK: locations_refs = 17;
-pub const LOC_CRACK: locations_refs = 16;
-pub const LOC_MISTHALL: locations_refs = 15;
-pub const LOC_PITTOP: locations_refs = 14;
-pub const LOC_BIRD: locations_refs = 13;
-pub const LOC_AWKWARD: locations_refs = 12;
-pub const LOC_DEBRIS: locations_refs = 11;
-pub const LOC_COBBLE: locations_refs = 10;
-pub const LOC_BELOWGRATE: locations_refs = 9;
-pub const LOC_GRATE: locations_refs = 8;
-pub const LOC_SLIT: locations_refs = 7;
-pub const LOC_CLIFF: locations_refs = 6;
-pub const LOC_ROADEND: locations_refs = 5;
-pub const LOC_VALLEY: locations_refs = 4;
-pub const LOC_BUILDING: locations_refs = 3;
-pub const LOC_HILL: locations_refs = 2;
-pub const LOC_START: locations_refs = 1;
-pub const LOC_NOWHERE: locations_refs = 0;
-pub type object_refs = ::core::ffi::c_uint;
-pub const OBJ_69: object_refs = 69;
-pub const SAPPH: object_refs = 68;
-pub const AMBER: object_refs = 67;
-pub const JADE: object_refs = 66;
-pub const RUBY: object_refs = 65;
-pub const CHAIN: object_refs = 64;
-pub const OBJ_63: object_refs = 63;
-pub const RUG: object_refs = 62;
-pub const PEARL: object_refs = 61;
-pub const PYRAMID: object_refs = 60;
-pub const EMERALD: object_refs = 59;
-pub const VASE: object_refs = 58;
-pub const TRIDENT: object_refs = 57;
-pub const EGGS: object_refs = 56;
-pub const CHEST: object_refs = 55;
-pub const COINS: object_refs = 54;
-pub const OBJ_53: object_refs = 53;
-pub const OBJ_52: object_refs = 52;
-pub const OBJ_51: object_refs = 51;
-pub const NUGGET: object_refs = 50;
-pub const SIGN: object_refs = 49;
-pub const OBJ_48: object_refs = 48;
-pub const OBJ_47: object_refs = 47;
-pub const OBJ_46: object_refs = 46;
-pub const RESER: object_refs = 45;
-pub const BLOOD: object_refs = 44;
-pub const CAVITY: object_refs = 43;
-pub const URN: object_refs = 42;
-pub const OGRE: object_refs = 41;
-pub const OBJ_40: object_refs = 40;
-pub const BATTERY: object_refs = 39;
-pub const VEND: object_refs = 38;
-pub const VOLCANO: object_refs = 37;
-pub const MESSAG: object_refs = 36;
-pub const BEAR: object_refs = 35;
-pub const TROLL2: object_refs = 34;
-pub const TROLL: object_refs = 33;
-pub const CHASM: object_refs = 32;
-pub const DRAGON: object_refs = 31;
-pub const OBJ_30: object_refs = 30;
-pub const OBJ_29: object_refs = 29;
-pub const AXE: object_refs = 28;
-pub const OBJ_27: object_refs = 27;
-pub const OBJ_26: object_refs = 26;
-pub const PLANT2: object_refs = 25;
-pub const PLANT: object_refs = 24;
-pub const MIRROR: object_refs = 23;
-pub const OIL: object_refs = 22;
-pub const WATER: object_refs = 21;
-pub const BOTTLE: object_refs = 20;
-pub const FOOD: object_refs = 19;
-pub const KNIFE: object_refs = 18;
-pub const DWARF: object_refs = 17;
-pub const MAGAZINE: object_refs = 16;
-pub const OYSTER: object_refs = 15;
-pub const CLAM: object_refs = 14;
-pub const OBJ_13: object_refs = 13;
-pub const FISSURE: object_refs = 12;
-pub const SNAKE: object_refs = 11;
-pub const PILLOW: object_refs = 10;
-pub const DOOR: object_refs = 9;
-pub const BIRD: object_refs = 8;
-pub const STEPS: object_refs = 7;
-pub const ROD2: object_refs = 6;
-pub const ROD: object_refs = 5;
-pub const CAGE: object_refs = 4;
-pub const GRATE: object_refs = 3;
-pub const LAMP: object_refs = 2;
-pub const KEYS: object_refs = 1;
-pub const NO_OBJECT: object_refs = 0;
-pub type motion_refs = ::core::ffi::c_uint;
-pub const OFFICE: motion_refs = 75;
-pub const RESERVOIR: motion_refs = 74;
-pub const SHELLROOM: motion_refs = 73;
-pub const CAVERN: motion_refs = 72;
-pub const ORIENTAL: motion_refs = 71;
-pub const PLOVER: motion_refs = 70;
-pub const BEDQUILT: motion_refs = 69;
-pub const CROSS: motion_refs = 68;
-pub const CAVE: motion_refs = 67;
-pub const MOT_66: motion_refs = 66;
-pub const PLUGH: motion_refs = 65;
-pub const ENTRANCE: motion_refs = 64;
-pub const DEPRESSION: motion_refs = 63;
-pub const XYZZY: motion_refs = 62;
-pub const MOT_61: motion_refs = 61;
-pub const MOT_60: motion_refs = 60;
-pub const MOT_59: motion_refs = 59;
-pub const MOT_58: motion_refs = 58;
-pub const LOOK: motion_refs = 57;
-pub const MOT_56: motion_refs = 56;
-pub const MOT_55: motion_refs = 55;
-pub const MOT_54: motion_refs = 54;
-pub const MOT_53: motion_refs = 53;
-pub const MOT_52: motion_refs = 52;
-pub const MOT_51: motion_refs = 51;
-pub const NW: motion_refs = 50;
-pub const SW: motion_refs = 49;
-pub const SE: motion_refs = 48;
-pub const NE: motion_refs = 47;
-pub const SOUTH: motion_refs = 46;
-pub const NORTH: motion_refs = 45;
-pub const WEST: motion_refs = 44;
-pub const EAST: motion_refs = 43;
-pub const MOT_42: motion_refs = 42;
-pub const MOT_41: motion_refs = 41;
-pub const MOT_40: motion_refs = 40;
-pub const MOT_39: motion_refs = 39;
-pub const MOT_38: motion_refs = 38;
-pub const RIGHT: motion_refs = 37;
-pub const LEFT: motion_refs = 36;
-pub const MOT_35: motion_refs = 35;
-pub const MOT_34: motion_refs = 34;
-pub const MOT_33: motion_refs = 33;
-pub const MOT_32: motion_refs = 32;
-pub const MOT_31: motion_refs = 31;
-pub const DOWN: motion_refs = 30;
-pub const UP: motion_refs = 29;
-pub const MOT_28: motion_refs = 28;
-pub const MOT_27: motion_refs = 27;
-pub const MOT_26: motion_refs = 26;
-pub const MOT_25: motion_refs = 25;
-pub const MOT_24: motion_refs = 24;
-pub const MOT_23: motion_refs = 23;
-pub const MOT_22: motion_refs = 22;
-pub const NUL: motion_refs = 21;
-pub const MOT_20: motion_refs = 20;
-pub const INSIDE: motion_refs = 19;
-pub const MOT_18: motion_refs = 18;
-pub const CRAWL: motion_refs = 17;
-pub const MOT_16: motion_refs = 16;
-pub const MOT_15: motion_refs = 15;
-pub const STREAM: motion_refs = 14;
-pub const MOT_13: motion_refs = 13;
-pub const MOT_12: motion_refs = 12;
-pub const OUTSIDE: motion_refs = 11;
-pub const MOT_10: motion_refs = 10;
-pub const MOT_9: motion_refs = 9;
-pub const BACK: motion_refs = 8;
-pub const FORWARD: motion_refs = 7;
-pub const MOT_6: motion_refs = 6;
-pub const MOT_5: motion_refs = 5;
-pub const MOT_4: motion_refs = 4;
-pub const ENTER: motion_refs = 3;
-pub const MOT_2: motion_refs = 2;
-pub const HERE: motion_refs = 1;
-pub const MOT_0: motion_refs = 0;
-pub type action_refs = ::core::ffi::c_uint;
-pub const ACT_VERSION: action_refs = 57;
-pub const NEWS: action_refs = 56;
-pub const YES: action_refs = 55;
-pub const WIZARD: action_refs = 54;
-pub const SWIM: action_refs = 53;
-pub const INFO: action_refs = 52;
-pub const STOP: action_refs = 51;
-pub const FBOMB: action_refs = 50;
-pub const MIST: action_refs = 49;
-pub const LOST: action_refs = 48;
-pub const DIG: action_refs = 47;
-pub const TREE: action_refs = 46;
-pub const False: action_refs = 45;
-pub const HELP: action_refs = 44;
-pub const INVALIDMAGIC: action_refs = 43;
-pub const THANKYOU: action_refs = 42;
-pub const ACT_UNKNOWN: action_refs = 41;
-pub const WASTE: action_refs = 40;
-pub const SEED: action_refs = 39;
-pub const PART: action_refs = 38;
-pub const LISTEN: action_refs = 37;
-pub const FLY: action_refs = 36;
-pub const RESUME: action_refs = 35;
-pub const SAVE: action_refs = 34;
-pub const WAKE: action_refs = 33;
-pub const BREAK: action_refs = 32;
-pub const READ: action_refs = 31;
-pub const BRIEF: action_refs = 30;
-pub const FUM: action_refs = 29;
-pub const FOO: action_refs = 28;
-pub const FOE: action_refs = 27;
-pub const FIE: action_refs = 26;
-pub const FEE: action_refs = 25;
-pub const SCORE: action_refs = 24;
-pub const BLAST: action_refs = 23;
-pub const FILL: action_refs = 22;
-pub const FEED: action_refs = 21;
-pub const INVENTORY: action_refs = 20;
-pub const FIND: action_refs = 19;
-pub const QUIT: action_refs = 18;
-pub const THROW: action_refs = 17;
-pub const RUB: action_refs = 16;
-pub const DRINK: action_refs = 15;
-pub const EAT: action_refs = 14;
-pub const POUR: action_refs = 13;
-pub const ATTACK: action_refs = 12;
-pub const GO: action_refs = 11;
-pub const TAME: action_refs = 10;
-pub const WAVE: action_refs = 9;
-pub const EXTINGUISH: action_refs = 8;
-pub const LIGHT: action_refs = 7;
-pub const LOCK: action_refs = 6;
-pub const NOTHING: action_refs = 5;
-pub const UNLOCK: action_refs = 4;
-pub const SAY: action_refs = 3;
-pub const DROP: action_refs = 2;
-pub const CARRY: action_refs = 1;
-pub const ACT_NULL: action_refs = 0;
-pub type bugtype = ::core::ffi::c_uint;
-pub const ACTION_RETURNED_PHASE_CODE_BEYOND_END_OF_SWITCH: bugtype = 8;
-pub const SPEECHPART_NOT_TRANSITIVE_OR_INTRANSITIVE_OR_UNKNOWN: bugtype = 7;
-pub const HINT_NUMBER_EXCEEDS_GOTO_LIST: bugtype = 6;
-pub const LOCATION_HAS_NO_TRAVEL_ENTRIES: bugtype = 5;
-pub const CONDITIONAL_TRAVEL_ENTRY_WITH_NO_ALTERATION: bugtype = 4;
-pub const TRANSITIVE_ACTION_VERB_EXCEEDS_GOTO_LIST: bugtype = 3;
-pub const INTRANSITIVE_ACTION_VERB_EXCEEDS_GOTO_LIST: bugtype = 2;
-pub const VOCABULARY_TYPE_N_OVER_1000_NOT_BETWEEN_0_AND_3: bugtype = 1;
-pub const SPECIAL_TRAVEL_500_GT_L_GT_300_EXCEEDS_GOTO_LIST: bugtype = 0;
-pub type speaktype = ::core::ffi::c_uint;
-pub const change: speaktype = 4;
-pub const study: speaktype = 3;
-pub const hear: speaktype = 2;
-pub const look: speaktype = 1;
-pub const touch: speaktype = 0;
-pub type termination = ::core::ffi::c_uint;
-pub const scoregame: termination = 2;
-pub const quitgame: termination = 1;
-pub const endgame: termination = 0;
-pub type speechpart = ::core::ffi::c_uint;
-pub const transitive: speechpart = 2;
-pub const intransitive: speechpart = 1;
-pub const unknown: speechpart = 0;
-pub type word_type_t = ::core::ffi::c_uint;
-pub const NUMERIC: word_type_t = 4;
-pub const ACTION: word_type_t = 3;
-pub const OBJECT: word_type_t = 2;
-pub const MOTION: word_type_t = 1;
-pub const NO_WORD_TYPE: word_type_t = 0;
-pub type scorebonus = ::core::ffi::c_uint;
-pub const victory: scorebonus = 3;
-pub const defeat: scorebonus = 2;
-pub const splatter: scorebonus = 1;
-pub const none: scorebonus = 0;
-pub type score_t = scorebonus;
-pub type phase_codes_t = ::core::ffi::c_uint;
-pub const GO_DWARFWAKE: phase_codes_t = 7;
-pub const GO_UNKNOWN: phase_codes_t = 6;
-pub const GO_WORD2: phase_codes_t = 5;
-pub const GO_CHECKHINT: phase_codes_t = 4;
-pub const GO_CLEAROBJ: phase_codes_t = 3;
-pub const GO_TOP: phase_codes_t = 2;
-pub const GO_MOVE: phase_codes_t = 1;
-pub const GO_TERMINATE: phase_codes_t = 0;
-pub type vocab_t = ::core::ffi::c_int;
-pub type verb_t = ::core::ffi::c_int;
-pub type obj_t = ::core::ffi::c_int;
-pub type loc_t = ::core::ffi::c_int;
-pub type turn_t = ::core::ffi::c_int;
-#[derive(Copy, Clone)]
-#[repr(C)]
-pub struct command_word_t {
-    pub raw: [::core::ffi::c_char; 1024],
-    pub id: vocab_t,
-    pub type_0: word_type_t,
-}
-pub type command_state_t = ::core::ffi::c_uint;
-pub const EXECUTED: command_state_t = 6;
-pub const PROCESSING: command_state_t = 5;
-pub const PREPROCESSED: command_state_t = 4;
-pub const GIVEN: command_state_t = 3;
-pub const TOKENIZED: command_state_t = 2;
-pub const RAW: command_state_t = 1;
-pub const EMPTY: command_state_t = 0;
-#[derive(Copy, Clone)]
-#[repr(C)]
-pub struct command_t {
-    pub part: speechpart,
-    pub word: [command_word_t; 2],
-    pub verb: verb_t,
-    pub obj: obj_t,
-    pub state: command_state_t,
-}
-pub const NULL: *mut ::core::ffi::c_void = ::core::ptr::null_mut::<::core::ffi::c_void>();
-pub const EXIT_FAILURE: ::core::ffi::c_int = 1 as ::core::ffi::c_int;
-pub const EOF: ::core::ffi::c_int = -(1 as ::core::ffi::c_int);
-pub const true_0: ::core::ffi::c_int = 1 as ::core::ffi::c_int;
-pub const false_0: ::core::ffi::c_int = 0 as ::core::ffi::c_int;
-pub const SIGINT: ::core::ffi::c_int = 2 as ::core::ffi::c_int;
-#[inline]
-unsafe extern "C" fn toupper(mut __c: ::core::ffi::c_int) -> ::core::ffi::c_int {
-    return if __c >= -(128 as ::core::ffi::c_int) && __c < 256 as ::core::ffi::c_int {
-        *(*__ctype_toupper_loc()).offset(__c as isize) as ::core::ffi::c_int
-    } else {
-        __c
+
+/// Parse options the way getopt(3) would with the option string "l:or:".
+fn parse_options() -> Options {
+    let mut args = std::env::args();
+    let program = args.next().unwrap_or_else(|| "advent".into());
+    let mut options = Options {
+        logfile: None,
+        oldstyle: false,
+        restore_file: None,
     };
-}
-pub const NOBJECTS: ::core::ffi::c_int = 69 as ::core::ffi::c_int;
-pub const NHINTS: ::core::ffi::c_int = 10 as ::core::ffi::c_int;
-pub const NDEATHS: ::core::ffi::c_int = 3 as ::core::ffi::c_int;
-pub const NTHRESHOLDS: ::core::ffi::c_int = 4 as ::core::ffi::c_int;
-pub const LAMP_DARK: ::core::ffi::c_int = 0 as ::core::ffi::c_int;
-pub const LAMP_BRIGHT: ::core::ffi::c_int = 1 as ::core::ffi::c_int;
-pub const GRATE_CLOSED: ::core::ffi::c_int = 0 as ::core::ffi::c_int;
-pub const STEPS_DOWN: ::core::ffi::c_int = 0 as ::core::ffi::c_int;
-pub const STEPS_UP: ::core::ffi::c_int = 1 as ::core::ffi::c_int;
-pub const BIRD_CAGED: ::core::ffi::c_int = 1 as ::core::ffi::c_int;
-pub const SNAKE_CHASED: ::core::ffi::c_int = 1 as ::core::ffi::c_int;
-pub const UNBRIDGED: ::core::ffi::c_int = 0 as ::core::ffi::c_int;
-pub const EMPTY_BOTTLE: ::core::ffi::c_int = 1 as ::core::ffi::c_int;
-pub const PLANT_THIRSTY: ::core::ffi::c_int = 0 as ::core::ffi::c_int;
-pub const AXE_HERE: ::core::ffi::c_int = 0 as ::core::ffi::c_int;
-pub const BRIDGE_WRECKED: ::core::ffi::c_int = 1 as ::core::ffi::c_int;
-pub const TROLL_UNPAID: ::core::ffi::c_int = 0 as ::core::ffi::c_int;
-pub const TROLL_PAIDONCE: ::core::ffi::c_int = 1 as ::core::ffi::c_int;
-pub const TROLL_GONE: ::core::ffi::c_int = 2 as ::core::ffi::c_int;
-pub const BEAR_DEAD: ::core::ffi::c_int = 3 as ::core::ffi::c_int;
-pub const FRESH_BATTERIES: ::core::ffi::c_int = 0 as ::core::ffi::c_int;
-pub const DEAD_BATTERIES: ::core::ffi::c_int = 1 as ::core::ffi::c_int;
-pub const ENDGAME_SIGN: ::core::ffi::c_int = 1 as ::core::ffi::c_int;
-pub const RUG_DRAGON: ::core::ffi::c_int = 1 as ::core::ffi::c_int;
-pub const CHAIN_HEAP: ::core::ffi::c_int = 0 as ::core::ffi::c_int;
-pub const CHAINING_BEAR: ::core::ffi::c_int = 1 as ::core::ffi::c_int;
-pub const LINESIZE: ::core::ffi::c_int = 1024 as ::core::ffi::c_int;
-pub const NDWARVES: ::core::ffi::c_int = 6 as ::core::ffi::c_int;
-pub const PIRATE: ::core::ffi::c_int = NDWARVES;
-pub const NOVICELIMIT: ::core::ffi::c_int = 1000 as ::core::ffi::c_int;
-pub const WARNTIME: ::core::ffi::c_int = 30 as ::core::ffi::c_int;
-pub const PANICTIME: ::core::ffi::c_int = 15 as ::core::ffi::c_int;
-pub const BATTERYLIFE: ::core::ffi::c_int = 2500 as ::core::ffi::c_int;
-pub const WORD_NOT_FOUND: ::core::ffi::c_int = -(1 as ::core::ffi::c_int);
-pub const WORD_EMPTY: ::core::ffi::c_int = 0 as ::core::ffi::c_int;
-pub const CARRIED: ::core::ffi::c_int = -(1 as ::core::ffi::c_int);
-pub const STATE_NOTFOUND: ::core::ffi::c_int = -(1 as ::core::ffi::c_int);
-pub const STATE_FOUND: ::core::ffi::c_int = 0 as ::core::ffi::c_int;
-pub const IS_FIXED: ::core::ffi::c_int = -(1 as ::core::ffi::c_int);
-pub const IS_FREE: ::core::ffi::c_int = 0 as ::core::ffi::c_int;
-static mut empty_command_word: command_word_t = unsafe {
-    command_word_t {
-        raw: ::core::mem::transmute::<
-            [u8; 1024],
-            [::core::ffi::c_char; 1024],
-        >(
-            *b"\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0",
-        ),
-        id: WORD_EMPTY,
-        type_0: NO_WORD_TYPE,
-    }
-};
-unsafe extern "C" fn sig_handler(mut signo: ::core::ffi::c_int) {
-    // The log file is unbuffered, so there is nothing to flush.
-    let _ = signo;
-    exit(EXIT_FAILURE);
-}
-unsafe fn main_0(
-    mut argc: ::core::ffi::c_int,
-    mut argv: *mut *mut ::core::ffi::c_char,
-) -> ::core::ffi::c_int {
-    let mut ch: ::core::ffi::c_int = 0;
-    let mut opts: *const ::core::ffi::c_char =
-        b"l:or:\0" as *const u8 as *const ::core::ffi::c_char;
-    let mut usage: *const ::core::ffi::c_char =
-        b"Usage: %s [-l logfilename] [-o] [-r restorefilename]\n\0" as *const u8
-            as *const ::core::ffi::c_char;
-    let mut rfp: Option<::std::fs::File> = None;
-    // TRANSITIONAL: converted modules print through Rust's stdout while the
-    // rest still use libc's; make libc's unbuffered so the two interleave
-    // in order.
-    setvbuf(stdout, ::core::ptr::null_mut(), 2, 0);
-    loop {
-        ch = getopt(argc, argv as *const *mut ::core::ffi::c_char, opts);
-        if !(ch != EOF) {
+
+    while let Some(arg) = args.next() {
+        if arg == "--" {
             break;
         }
-        match ch {
-            108 => {
-                let name = ::std::ffi::CStr::from_ptr(optarg).to_string_lossy().into_owned();
-                game.settings.logfp = ::std::fs::File::create(name).ok();
-                if game.settings.logfp.is_none() {
-                    fprintf(
-                        stderr,
-                        b"advent: can't open logfile %s for write\n\0" as *const u8
-                            as *const ::core::ffi::c_char,
-                        optarg,
-                    );
+        // Like GNU getopt, skip over non-option arguments.
+        let Some(flags) = arg.strip_prefix('-').filter(|f| !f.is_empty()) else {
+            continue;
+        };
+        for (i, flag) in flags.char_indices() {
+            match flag {
+                'o' => options.oldstyle = true,
+                'l' | 'r' => {
+                    // The argument is the rest of this word, or the next one.
+                    let rest = &flags[i + 1..];
+                    let value = if rest.is_empty() { args.next() } else { Some(rest.to_string()) };
+                    let Some(value) = value else {
+                        eprintln!("{program}: option requires an argument -- '{flag}'");
+                        usage(&program);
+                    };
+                    if flag == 'l' {
+                        options.logfile = File::create(&value).ok();
+                        if options.logfile.is_none() {
+                            eprintln!("advent: can't open logfile {value} for write");
+                        }
+                    } else {
+                        options.restore_file = File::open(&value).ok();
+                        if options.restore_file.is_none() {
+                            eprintln!("advent: can't open save file {value} for read");
+                        }
+                    }
+                    break;
                 }
-                signal(
-                    SIGINT,
-                    Some(sig_handler as unsafe extern "C" fn(::core::ffi::c_int) -> ()),
-                );
-            }
-            111 => {
-                game.settings.oldstyle = true_0 != 0;
-                game.settings.prompt = false_0 != 0;
-            }
-            114 => {
-                let name = ::std::ffi::CStr::from_ptr(optarg).to_string_lossy().into_owned();
-                rfp = ::std::fs::File::open(name).ok();
-                if rfp.is_none() {
-                    fprintf(
-                        stderr,
-                        b"advent: can't open save file %s for read\n\0" as *const u8
-                            as *const ::core::ffi::c_char,
-                        optarg,
-                    );
+                _ => {
+                    eprintln!("{program}: invalid option -- '{flag}'");
+                    usage(&program);
                 }
             }
-            _ => {
-                fprintf(
-                    stderr,
-                    usage,
-                    *argv.offset(0 as ::core::ffi::c_int as isize),
-                );
-                fprintf(
-                    stderr,
-                    b"        -l create a log file of your game named as specified'\n\0"
-                        as *const u8 as *const ::core::ffi::c_char,
-                );
-                fprintf(
-                    stderr,
-                    b"        -o 'oldstyle' (no prompt, no command editing, displays 'Initialising...')\n\0"
-                        as *const u8 as *const ::core::ffi::c_char,
-                );
-                fprintf(
-                    stderr,
-                    b"        -r restore from specified saved game file\n\0" as *const u8
-                        as *const ::core::ffi::c_char,
-                );
-                exit(EXIT_FAILURE);
+        }
+    }
+    options
+}
+
+fn main() {
+    let options = parse_options();
+
+    let mut game = Game::new();
+    game.settings.logfp = options.logfile;
+    if options.oldstyle {
+        game.settings.oldstyle = true;
+        game.settings.prompt = false;
+    }
+
+    // Initialize game variables.
+    let seedval = initialise(&mut game);
+
+    match options.restore_file {
+        Some(file) => {
+            restore(&mut game, file);
+        }
+        None => {
+            game.novice = yes(
+                &mut game,
+                ARBITRARY_MESSAGES[WELCOME_YOU as usize],
+                ARBITRARY_MESSAGES[CAVE_NEARBY as usize],
+                ARBITRARY_MESSAGES[NO_MESSAGE as usize],
+            );
+            if game.novice {
+                game.limit = NOVICELIMIT;
             }
         }
     }
-    // TRANSITIONAL: this module still reads the raw conditions table, so mark
-    // the forced-move locations in it the way C's initialise() did.
-    let mut i_0: ::core::ffi::c_int = 1 as ::core::ffi::c_int;
-    while i_0 <= advent_rs::src::dungeon_bridge::NLOCATIONS {
-        if !((*(&raw const locations as *const location_t).offset(i_0 as isize))
-            .description
-            .big
-            .is_null()
-            || *(&raw const tkey as *const ::core::ffi::c_long).offset(i_0 as isize)
-                == 0 as ::core::ffi::c_long)
-        {
-            let mut k: ::core::ffi::c_int = *(&raw const tkey as *const ::core::ffi::c_long)
-                .offset(i_0 as isize)
-                as ::core::ffi::c_int;
-            if (*(&raw const travel as *const travelop_t).offset(k as isize)).motion
-                == 1 as ::core::ffi::c_long
-            {
-                // COND_FORCED is bit 8.
-                *(&raw mut conditions as *mut ::core::ffi::c_long).offset(i_0 as isize) |=
-                    ((1 as ::core::ffi::c_int) << 8) as ::core::ffi::c_long;
-            }
-        }
-        i_0 += 1;
-    }
-    let mut seedval: ::core::ffi::c_int = initialise(&mut game);
-    if let Some(rfp) = rfp {
-        restore(&mut game, rfp);
-    } else {
-        game.novice = yes(
-            *(&raw mut arbitrary_messages as *mut *const ::core::ffi::c_char)
-                .offset(WELCOME_YOU as ::core::ffi::c_int as isize),
-            *(&raw mut arbitrary_messages as *mut *const ::core::ffi::c_char)
-                .offset(CAVE_NEARBY as ::core::ffi::c_int as isize),
-            *(&raw mut arbitrary_messages as *mut *const ::core::ffi::c_char)
-                .offset(NO_MESSAGE as ::core::ffi::c_int as isize),
-        );
-        if game.novice {
-            game.limit = NOVICELIMIT as turn_t;
-        }
-    }
+
     if let Some(logfp) = game.settings.logfp.as_mut() {
-        use std::io::Write;
-        let _ = writeln!(logfp, "seed {}", seedval);
+        let _ = writeln!(logfp, "seed {seedval}");
     }
+
+    // Interpret commands until EOF or interrupt.
+    let mut command = Command::new();
     loop {
-        if !do_move() {
+        // If we're supposed to move, move.
+        if !do_move(&mut game) {
             continue;
         }
-        if !do_command() {
+
+        // Get a command.
+        if !do_command(&mut game, &mut command) {
             break;
         }
     }
+    // Show score and exit.
     terminate(&game, Termination::QuitGame);
 }
-unsafe extern "C" fn checkhints() {
-    if *(&raw mut conditions as *mut ::core::ffi::c_long).offset(game.loc as isize)
-        >= game.conds as ::core::ffi::c_long
-    {
-        let mut hint: ::core::ffi::c_int = 0 as ::core::ffi::c_int;
-        while hint < NHINTS {
-            if !(game.hinted[hint as usize] != 0) {
-                if !tstbit(
-                    *(&raw mut conditions as *mut ::core::ffi::c_long).offset(game.loc as isize)
-                        as ::core::ffi::c_int,
-                    hint + 1 as ::core::ffi::c_int + 10 as ::core::ffi::c_int,
-                ) {
-                    game.hintlc[hint as usize] = -(1 as ::core::ffi::c_int);
-                }
-                game.hintlc[hint as usize] += 1;
-                if game.hintlc[hint as usize]
-                    >= (*(&raw const hints as *const hint_t).offset(hint as isize)).turns
-                {
-                    let mut i: ::core::ffi::c_int = 0;
-                    match hint {
-                        0 => {
-                            if !(game.prop[GRATE as ::core::ffi::c_int as usize] == GRATE_CLOSED
-                                && !(game.place[KEYS as ::core::ffi::c_int as usize] == game.loc
-                                    || game.fixed[KEYS as ::core::ffi::c_int as usize] == game.loc
-                                    || game.place[KEYS as ::core::ffi::c_int as usize] == CARRIED))
-                            {
-                                game.hintlc[hint as usize] = 0 as ::core::ffi::c_int;
-                                return;
-                            }
-                        }
-                        1 => {
-                            if !(game.place[BIRD as ::core::ffi::c_int as usize] == game.loc
-                                && game.place[ROD as ::core::ffi::c_int as usize] == CARRIED
-                                && game.oldobj == BIRD as ::core::ffi::c_int)
-                            {
-                                return;
-                            }
-                        }
-                        2 => {
-                            if !((game.place[SNAKE as ::core::ffi::c_int as usize] == game.loc
-                                || game.fixed[SNAKE as ::core::ffi::c_int as usize] == game.loc
-                                || game.place[SNAKE as ::core::ffi::c_int as usize] == CARRIED)
-                                && !(game.place[BIRD as ::core::ffi::c_int as usize] == game.loc
-                                    || game.fixed[BIRD as ::core::ffi::c_int as usize] == game.loc
-                                    || game.place[BIRD as ::core::ffi::c_int as usize] == CARRIED))
-                            {
-                                game.hintlc[hint as usize] = 0 as ::core::ffi::c_int;
-                                return;
-                            }
-                        }
-                        3 => {
-                            if !(game.atloc[game.loc as usize] == NO_OBJECT as ::core::ffi::c_int
-                                && game.atloc[game.oldloc as usize]
-                                    == NO_OBJECT as ::core::ffi::c_int
-                                && game.atloc[game.oldlc2 as usize]
-                                    == NO_OBJECT as ::core::ffi::c_int
-                                && game.holdng > 1 as ::core::ffi::c_int)
-                            {
-                                game.hintlc[hint as usize] = 0 as ::core::ffi::c_int;
-                                return;
-                            }
-                        }
-                        4 => {
-                            if !(game.prop[EMERALD as ::core::ffi::c_int as usize]
-                                != STATE_NOTFOUND
-                                && game.prop[PYRAMID as ::core::ffi::c_int as usize]
-                                    == STATE_NOTFOUND)
-                            {
-                                game.hintlc[hint as usize] = 0 as ::core::ffi::c_int;
-                                return;
-                            }
-                        }
-                        5 => {}
-                        6 => {
-                            if !(game.dflag == 0 as ::core::ffi::c_int) {
-                                game.hintlc[hint as usize] = 0 as ::core::ffi::c_int;
-                                return;
-                            }
-                        }
-                        7 => {
-                            if !(game.atloc[game.loc as usize] == NO_OBJECT as ::core::ffi::c_int
-                                && game.atloc[game.oldloc as usize]
-                                    == NO_OBJECT as ::core::ffi::c_int
-                                && game.atloc[game.oldlc2 as usize]
-                                    == NO_OBJECT as ::core::ffi::c_int)
-                            {
-                                return;
-                            }
-                        }
-                        8 => {
-                            i = atdwrf(game.loc);
-                            if i < 0 as ::core::ffi::c_int {
-                                game.hintlc[hint as usize] = 0 as ::core::ffi::c_int;
-                                return;
-                            }
-                            if !((game.place[OGRE as ::core::ffi::c_int as usize] == game.loc
-                                || game.fixed[OGRE as ::core::ffi::c_int as usize] == game.loc
-                                || game.place[OGRE as ::core::ffi::c_int as usize] == CARRIED)
-                                && i == 0 as ::core::ffi::c_int)
-                            {
-                                return;
-                            }
-                        }
-                        9 => {
-                            if !(game.tally == 1 as ::core::ffi::c_int
-                                && game.prop[JADE as ::core::ffi::c_int as usize]
-                                    < 0 as ::core::ffi::c_int)
-                            {
-                                game.hintlc[hint as usize] = 0 as ::core::ffi::c_int;
-                                return;
-                            }
-                        }
-                        _ => {
-                            bug(
-                                HINT_NUMBER_EXCEEDS_GOTO_LIST,
-                                b"HINT_NUMBER_EXCEEDS_GOTO_LIST\0" as *const u8
-                                    as *const ::core::ffi::c_char,
-                            );
-                        }
-                    }
-                    game.hintlc[hint as usize] = 0 as ::core::ffi::c_int;
-                    if !yes(
-                        (*(&raw const hints as *const hint_t).offset(hint as isize)).question,
-                        *(&raw mut arbitrary_messages as *mut *const ::core::ffi::c_char)
-                            .offset(NO_MESSAGE as ::core::ffi::c_int as isize),
-                        *(&raw mut arbitrary_messages as *mut *const ::core::ffi::c_char)
-                            .offset(OK_MAN as ::core::ffi::c_int as isize),
-                    ) {
-                        return;
-                    }
-                    rspeak(
-                        HINT_COST as ::core::ffi::c_int as vocab_t,
-                        (*(&raw const hints as *const hint_t).offset(hint as isize)).penalty,
-                        (*(&raw const hints as *const hint_t).offset(hint as isize)).penalty,
-                    );
-                    game.hinted[hint as usize] = yes(
-                        *(&raw mut arbitrary_messages as *mut *const ::core::ffi::c_char)
-                            .offset(WANT_HINT as ::core::ffi::c_int as isize),
-                        (*(&raw const hints as *const hint_t).offset(hint as isize)).hint,
-                        *(&raw mut arbitrary_messages as *mut *const ::core::ffi::c_char)
-                            .offset(OK_MAN as ::core::ffi::c_int as isize),
-                    ) as ::core::ffi::c_int;
-                    if game.hinted[hint as usize] != 0 && game.limit > WARNTIME {
-                        game.limit += WARNTIME
-                            * (*(&raw const hints as *const hint_t).offset(hint as isize)).penalty;
-                    }
+
+/// Check if this location is eligible for any hints. If the player has been
+/// here long enough, offer one. Ignore "HINTS" < 4 (special stuff, see
+/// database notes).
+fn checkhints(game: &mut Game) {
+    if CONDITIONS[game.loc as usize] < game.conds {
+        return;
+    }
+    for hint in 0..NHINTS {
+        if game.hinted[hint] {
+            continue;
+        }
+        if !cndbit(game.loc, hint as i32 + 1 + COND_HBASE) {
+            game.hintlc[hint] = -1;
+        }
+        game.hintlc[hint] += 1;
+
+        // Come here if they've been long enough at the required location(s)
+        // for some unused hint.
+        if game.hintlc[hint] < HINTS[hint].turns {
+            continue;
+        }
+        match hint {
+            0 => {
+                // cave
+                if !(game.prop[GRATE as usize] == GRATE_CLOSED && !game.here(KEYS)) {
+                    game.hintlc[hint] = 0;
+                    return;
                 }
             }
-            hint += 1;
+            1 => {
+                // bird
+                if !(game.place[BIRD as usize] == game.loc
+                    && game.toting(ROD)
+                    && game.oldobj == BIRD)
+                {
+                    return;
+                }
+            }
+            2 => {
+                // snake
+                if !(game.here(SNAKE) && !game.here(BIRD)) {
+                    game.hintlc[hint] = 0;
+                    return;
+                }
+            }
+            3 => {
+                // maze
+                if !(nothing_here_or_recently(game) && game.holdng > 1) {
+                    game.hintlc[hint] = 0;
+                    return;
+                }
+            }
+            4 => {
+                // dark
+                if !(game.prop[EMERALD as usize] != STATE_NOTFOUND
+                    && game.prop[PYRAMID as usize] == STATE_NOTFOUND)
+                {
+                    game.hintlc[hint] = 0;
+                    return;
+                }
+            }
+            5 => {
+                // witt
+            }
+            6 => {
+                // urn
+                if game.dflag != 0 {
+                    game.hintlc[hint] = 0;
+                    return;
+                }
+            }
+            7 => {
+                // woods
+                if !nothing_here_or_recently(game) {
+                    return;
+                }
+            }
+            8 => {
+                // ogre
+                let i = atdwrf(game, game.loc);
+                if i < 0 {
+                    game.hintlc[hint] = 0;
+                    return;
+                }
+                if !(game.here(OGRE) && i == 0) {
+                    return;
+                }
+            }
+            9 => {
+                // jade
+                if !(game.tally == 1 && game.prop[JADE as usize] < 0) {
+                    game.hintlc[hint] = 0;
+                    return;
+                }
+            }
+            _ => bug(BugType::HintNumberExceedsGotoList),
+        }
+
+        // Offer the hint.
+        game.hintlc[hint] = 0;
+        if !yes(
+            game,
+            Some(HINTS[hint].question),
+            ARBITRARY_MESSAGES[NO_MESSAGE as usize],
+            ARBITRARY_MESSAGES[OK_MAN as usize],
+        ) {
+            return;
+        }
+        let penalty = HINTS[hint].penalty;
+        rspeak_with(game, HINT_COST, &[penalty.into(), penalty.into()]);
+        game.hinted[hint] = yes(
+            game,
+            ARBITRARY_MESSAGES[WANT_HINT as usize],
+            Some(HINTS[hint].hint),
+            ARBITRARY_MESSAGES[OK_MAN as usize],
+        );
+        if game.hinted[hint] && game.limit > WARNTIME {
+            game.limit += WARNTIME * penalty;
         }
     }
 }
-unsafe extern "C" fn spotted_by_pirate(mut i: ::core::ffi::c_int) -> bool {
+
+/// True if there are no objects here, nor at the last two locations.
+fn nothing_here_or_recently(game: &Game) -> bool {
+    [game.loc, game.oldloc, game.oldlc2]
+        .iter()
+        .all(|&loc| game.atloc[loc as usize] == NO_OBJECT)
+}
+
+/// True if `treasure` is the pyramid and the player is where it is too
+/// easy for the pirate to take it from them.
+fn pyramid_protected(game: &Game, treasure: Obj) -> bool {
+    treasure == PYRAMID
+        && (game.loc == OBJECTS[PYRAMID as usize].plac || game.loc == OBJECTS[EMERALD as usize].plac)
+}
+
+/// Handle the pirate, if dwarf `i` is the pirate and has spotted the
+/// player. Returns true if `i` is the pirate.
+fn spotted_by_pirate(game: &mut Game, i: usize) -> bool {
     if i != PIRATE {
-        return false_0 != 0;
+        return false;
     }
-    if game.loc == game.chloc || game.prop[CHEST as ::core::ffi::c_int as usize] != STATE_NOTFOUND {
-        return true_0 != 0;
+
+    // The pirate's spotted the player. The pirate leaves them alone once
+    // they've found the chest. `snarfed` counts treasures that are here. If
+    // there are none, and tally=1 for an unseen chest, let the pirate be
+    // spotted. Note that game.place[CHEST] = LOC_NOWHERE might mean that
+    // they've thrown it to the troll, but in that case they've seen the
+    // chest (game.prop[CHEST] == STATE_FOUND).
+    if game.loc == game.chloc || game.prop[CHEST as usize] != STATE_NOTFOUND {
+        return true;
     }
-    let mut snarfed: ::core::ffi::c_int = 0 as ::core::ffi::c_int;
-    let mut movechest: bool = false_0 != 0;
-    let mut robplayer: bool = false_0 != 0;
-    let mut treasure: ::core::ffi::c_int = 1 as ::core::ffi::c_int;
-    while treasure <= NOBJECTS {
-        if (*(&raw const objects as *const object_t).offset(treasure as isize)).is_treasure {
-            if !(treasure == PYRAMID as ::core::ffi::c_int
-                && (game.loc
-                    == (*(&raw const objects as *const object_t)
-                        .offset(PYRAMID as ::core::ffi::c_int as isize))
-                    .plac
-                    || game.loc
-                        == (*(&raw const objects as *const object_t)
-                            .offset(EMERALD as ::core::ffi::c_int as isize))
-                        .plac))
-            {
-                if game.place[treasure as usize] == CARRIED
-                    || (game.place[treasure as usize] == game.loc
-                        || game.fixed[treasure as usize] == game.loc
-                        || game.place[treasure as usize] == CARRIED)
-                {
-                    snarfed += 1;
-                }
-                if game.place[treasure as usize] == CARRIED {
-                    movechest = true_0 != 0;
-                    robplayer = true_0 != 0;
-                }
-            }
+    let mut snarfed = 0;
+    let mut movechest = false;
+    let mut robplayer = false;
+    for treasure in 1..=NOBJECTS {
+        // The pirate won't take the pyramid from the plover room or the
+        // dark room (too easy!).
+        if !OBJECTS[treasure as usize].is_treasure || pyramid_protected(game, treasure) {
+            continue;
         }
-        treasure += 1;
+        if game.toting(treasure) || game.here(treasure) {
+            snarfed += 1;
+        }
+        if game.toting(treasure) {
+            movechest = true;
+            robplayer = true;
+        }
     }
-    if game.tally == 1 as ::core::ffi::c_int
-        && snarfed == 0 as ::core::ffi::c_int
-        && game.place[CHEST as ::core::ffi::c_int as usize] == LOC_NOWHERE as ::core::ffi::c_int
-        && (game.place[LAMP as ::core::ffi::c_int as usize] == game.loc
-            || game.fixed[LAMP as ::core::ffi::c_int as usize] == game.loc
-            || game.place[LAMP as ::core::ffi::c_int as usize] == CARRIED)
-        && game.prop[LAMP as ::core::ffi::c_int as usize] == LAMP_BRIGHT
+    // Force chest placement before player finds last treasure.
+    if game.tally == 1
+        && snarfed == 0
+        && game.place[CHEST as usize] == LOC_NOWHERE
+        && game.here(LAMP)
+        && game.prop[LAMP as usize] == LAMP_BRIGHT
     {
-        rspeak(PIRATE_SPOTTED as ::core::ffi::c_int as vocab_t);
-        movechest = true_0 != 0;
+        rspeak(game, PIRATE_SPOTTED);
+        movechest = true;
     }
+    // Do things in this order (chest move before robbery) so the chest is
+    // listed last at the maze location.
     if movechest {
-        move_0(CHEST as ::core::ffi::c_int as obj_t, game.chloc);
-        move_0(MESSAG as ::core::ffi::c_int as obj_t, game.chloc2);
-        game.dloc[PIRATE as usize] = game.chloc;
-        game.odloc[PIRATE as usize] = game.chloc;
-        game.dseen[PIRATE as usize] = false_0;
-    } else if game.odloc[PIRATE as usize] != game.dloc[PIRATE as usize]
-        && randrange(&mut game, 100 as int32_t) < 20 as int32_t
-    {
-        rspeak(PIRATE_RUSTLES as ::core::ffi::c_int as vocab_t);
+        move_object(game, CHEST, game.chloc);
+        move_object(game, MESSAG, game.chloc2);
+        game.dloc[PIRATE] = game.chloc;
+        game.odloc[PIRATE] = game.chloc;
+        game.dseen[PIRATE] = false;
+    } else {
+        // You might get a hint of the pirate's presence even if the chest
+        // doesn't move...
+        if game.odloc[PIRATE] != game.dloc[PIRATE] && pct(game, 20) {
+            rspeak(game, PIRATE_RUSTLES);
+        }
     }
     if robplayer {
-        rspeak(PIRATE_POUNCES as ::core::ffi::c_int as vocab_t);
-        let mut treasure_0: ::core::ffi::c_int = 1 as ::core::ffi::c_int;
-        while treasure_0 <= NOBJECTS {
-            if (*(&raw const objects as *const object_t).offset(treasure_0 as isize)).is_treasure {
-                if !(treasure_0 == PYRAMID as ::core::ffi::c_int
-                    && (game.loc
-                        == (*(&raw const objects as *const object_t)
-                            .offset(PYRAMID as ::core::ffi::c_int as isize))
-                        .plac
-                        || game.loc
-                            == (*(&raw const objects as *const object_t)
-                                .offset(EMERALD as ::core::ffi::c_int as isize))
-                            .plac))
-                {
-                    if (game.place[treasure_0 as usize] == game.loc
-                        || game.fixed[treasure_0 as usize] == game.loc)
-                        && game.fixed[treasure_0 as usize] == IS_FREE
-                    {
-                        carry(treasure_0 as obj_t, game.loc);
-                    }
-                    if game.place[treasure_0 as usize] == CARRIED {
-                        drop_0(&mut game, treasure_0 as obj_t, game.chloc);
-                    }
-                }
+        rspeak(game, PIRATE_POUNCES);
+        for treasure in 1..=NOBJECTS {
+            if !OBJECTS[treasure as usize].is_treasure || pyramid_protected(game, treasure) {
+                continue;
             }
-            treasure_0 += 1;
+            if game.at(treasure) && game.fixed[treasure as usize] == IS_FREE {
+                carry(game, treasure, game.loc);
+            }
+            if game.toting(treasure) {
+                drop(game, treasure, game.chloc);
+            }
         }
     }
-    return true_0 != 0;
+
+    true
 }
-unsafe extern "C" fn dwarfmove() -> bool {
-    let mut kk: ::core::ffi::c_int = 0;
-    let mut stick: ::core::ffi::c_int = 0;
-    let mut attack: ::core::ffi::c_int = 0;
-    let mut tk: [loc_t; 21] = [0; 21];
-    if game.loc == LOC_NOWHERE as ::core::ffi::c_int
-        || tstbit(
-            *(&raw mut conditions as *mut ::core::ffi::c_long).offset(game.loc as isize)
-                as ::core::ffi::c_int,
-            8 as ::core::ffi::c_int,
-        ) as ::core::ffi::c_int
-            != 0
-        || tstbit(
-            *(&raw mut conditions as *mut ::core::ffi::c_long).offset(game.newloc as isize)
-                as ::core::ffi::c_int,
-            3 as ::core::ffi::c_int,
-        ) as ::core::ffi::c_int
-            != 0
-    {
-        return true_0 != 0;
+
+/// Dwarves move. Return true if the player survives, false if they die.
+fn dwarfmove(game: &mut Game) -> bool {
+    // Dwarf stuff. See earlier comments for description of variables.
+    // Remember sixth dwarf is pirate and is thus very different except for
+    // motion rules.
+
+    // First off, don't let the dwarves follow the player into a pit or a
+    // wall. Activate the whole mess the first time they get as far as the
+    // Hall of Mists (what indeep() tests). If game.newloc is forbidden to
+    // the pirate (in particular, if it's beyond the troll bridge), bypass
+    // dwarf stuff. That way the pirate can't steal the return toll, and
+    // dwarves can't meet the bear. Also means dwarves won't follow the
+    // player into a dead end in the maze, but c'est la vie. They'll wait
+    // outside the dead end.
+    if game.loc == LOC_NOWHERE || forced(game.loc) || cndbit(game.newloc, COND_NOARRR) {
+        return true;
     }
-    if game.dflag == 0 as ::core::ffi::c_int {
-        if game.loc >= LOC_MISTHALL as ::core::ffi::c_int
-            && !(tstbit(
-                *(&raw mut conditions as *mut ::core::ffi::c_long).offset(game.loc as isize)
-                    as ::core::ffi::c_int,
-                5 as ::core::ffi::c_int,
-            ) as ::core::ffi::c_int
-                != 0
-                || tstbit(
-                    *(&raw mut conditions as *mut ::core::ffi::c_long).offset(game.loc as isize)
-                        as ::core::ffi::c_int,
-                    7 as ::core::ffi::c_int,
-                ) as ::core::ffi::c_int
-                    != 0)
+
+    // Dwarf activity level ratchets up.
+    if game.dflag == 0 {
+        if indeep(game.loc) {
+            game.dflag = 1;
+        }
+        return true;
+    }
+
+    // When we encounter the first dwarf, we kill 0, 1, or 2 of the 5
+    // dwarves. If any of the survivors is at game.loc, replace them with
+    // the alternate.
+    if game.dflag == 1 {
+        if !indeep(game.loc)
+            || (pct(game, 95) && (!cndbit(game.loc, COND_NOBACK) || pct(game, 85)))
         {
-            game.dflag = 1 as ::core::ffi::c_int;
+            return true;
         }
-        return true_0 != 0;
-    }
-    if game.dflag == 1 as ::core::ffi::c_int {
-        if !(game.loc >= LOC_MISTHALL as ::core::ffi::c_int
-            && !(tstbit(
-                *(&raw mut conditions as *mut ::core::ffi::c_long).offset(game.loc as isize)
-                    as ::core::ffi::c_int,
-                5 as ::core::ffi::c_int,
-            ) as ::core::ffi::c_int
-                != 0
-                || tstbit(
-                    *(&raw mut conditions as *mut ::core::ffi::c_long).offset(game.loc as isize)
-                        as ::core::ffi::c_int,
-                    7 as ::core::ffi::c_int,
-                ) as ::core::ffi::c_int
-                    != 0))
-            || randrange(&mut game, 100 as int32_t) < 95 as int32_t
-                && (!tstbit(
-                    *(&raw mut conditions as *mut ::core::ffi::c_long).offset(game.loc as isize)
-                        as ::core::ffi::c_int,
-                    4 as ::core::ffi::c_int,
-                ) || randrange(&mut game, 100 as int32_t) < 85 as int32_t)
-        {
-            return true_0 != 0;
-        }
-        game.dflag = 2 as ::core::ffi::c_int;
-        let mut i: ::core::ffi::c_int = 1 as ::core::ffi::c_int;
-        while i <= 2 as ::core::ffi::c_int {
-            let mut j: ::core::ffi::c_int = 1 as ::core::ffi::c_int
-                + randrange(&mut game, NDWARVES as int32_t - 1 as int32_t) as ::core::ffi::c_int;
-            if randrange(&mut game, 100 as int32_t) < 50 as int32_t {
-                game.dloc[j as usize] = 0 as ::core::ffi::c_int as loc_t;
+        game.dflag = 2;
+        for _ in 0..2 {
+            let j = 1 + randrange(game, NDWARVES as i32 - 1);
+            if pct(game, 50) {
+                game.dloc[j as usize] = 0;
             }
-            i += 1;
         }
-        let mut i_0: ::core::ffi::c_int = 1 as ::core::ffi::c_int;
-        while i_0 <= NDWARVES - 1 as ::core::ffi::c_int {
-            if game.dloc[i_0 as usize] == game.loc {
-                game.dloc[i_0 as usize] = LOC_NUGGET as ::core::ffi::c_int as loc_t;
+
+        // Alternate initial location for dwarf, in case one of them starts
+        // out on top of the adventurer.
+        for i in 1..NDWARVES {
+            if game.dloc[i] == game.loc {
+                game.dloc[i] = DALTLC;
             }
-            game.odloc[i_0 as usize] = game.dloc[i_0 as usize];
-            i_0 += 1;
+            game.odloc[i] = game.dloc[i];
         }
-        rspeak(DWARF_RAN as ::core::ffi::c_int as vocab_t);
-        drop_0(&mut game, AXE as ::core::ffi::c_int as obj_t, game.loc);
-        return true_0 != 0;
+        rspeak(game, DWARF_RAN);
+        drop(game, AXE, game.loc);
+        return true;
     }
-    game.dtotal = 0 as ::core::ffi::c_int;
-    attack = 0 as ::core::ffi::c_int;
-    stick = 0 as ::core::ffi::c_int;
-    let mut i_1: ::core::ffi::c_int = 1 as ::core::ffi::c_int;
-    while i_1 <= NDWARVES {
-        if !(game.dloc[i_1 as usize] == 0 as ::core::ffi::c_int) {
-            let mut j_0: ::core::ffi::c_uint = 1 as ::core::ffi::c_uint;
-            kk = *(&raw const tkey as *const ::core::ffi::c_long)
-                .offset(game.dloc[i_1 as usize] as isize) as ::core::ffi::c_int;
-            if kk != 0 as ::core::ffi::c_int {
-                loop {
-                    let mut desttype: desttype_t =
-                        (*(&raw const travel as *const travelop_t).offset(kk as isize)).desttype;
-                    game.newloc = (*(&raw const travel as *const travelop_t).offset(kk as isize))
-                        .destval as loc_t;
-                    if !(desttype as ::core::ffi::c_uint
-                        != dest_goto as ::core::ffi::c_int as ::core::ffi::c_uint)
-                    {
-                        if game.newloc >= LOC_MISTHALL as ::core::ffi::c_int
-                            && !(tstbit(
-                                *(&raw mut conditions as *mut ::core::ffi::c_long)
-                                    .offset(game.newloc as isize)
-                                    as ::core::ffi::c_int,
-                                5 as ::core::ffi::c_int,
-                            ) as ::core::ffi::c_int
-                                != 0
-                                || tstbit(
-                                    *(&raw mut conditions as *mut ::core::ffi::c_long)
-                                        .offset(game.newloc as isize)
-                                        as ::core::ffi::c_int,
-                                    7 as ::core::ffi::c_int,
-                                ) as ::core::ffi::c_int
-                                    != 0)
-                        {
-                            if !(game.newloc == game.odloc[i_1 as usize]) {
-                                if !(j_0 > 1 as ::core::ffi::c_uint
-                                    && game.newloc
-                                        == tk[j_0.wrapping_sub(1 as ::core::ffi::c_uint) as usize])
-                                {
-                                    if !(j_0 as usize
-                                        >= (::core::mem::size_of::<[loc_t; 21]>() as usize)
-                                            .wrapping_div(::core::mem::size_of::<loc_t>() as usize)
-                                            .wrapping_sub(1 as usize))
-                                    {
-                                        if !(game.newloc == game.dloc[i_1 as usize]) {
-                                            if !tstbit(
-                                                *(&raw mut conditions as *mut ::core::ffi::c_long)
-                                                    .offset(game.newloc as isize)
-                                                    as ::core::ffi::c_int,
-                                                8 as ::core::ffi::c_int,
-                                            ) {
-                                                if !(i_1 == PIRATE
-                                                    && tstbit(
-                                                        *(&raw mut conditions
-                                                            as *mut ::core::ffi::c_long)
-                                                            .offset(game.newloc as isize)
-                                                            as ::core::ffi::c_int,
-                                                        3 as ::core::ffi::c_int,
-                                                    )
-                                                        as ::core::ffi::c_int
-                                                        != 0)
-                                                {
-                                                    if !(*(&raw const travel as *const travelop_t)
-                                                        .offset(kk as isize))
-                                                    .nodwarves
-                                                    {
-                                                        let fresh0 = j_0;
-                                                        j_0 = j_0.wrapping_add(1);
-                                                        tk[fresh0 as usize] = game.newloc;
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    let fresh1 = kk;
-                    kk = kk + 1;
-                    if (*(&raw const travel as *const travelop_t).offset(fresh1 as isize)).stop {
-                        break;
-                    }
+
+    // Things are in full swing. Move each dwarf at random, except if they've
+    // seen us they stick with us. Dwarves stay deep inside. If wandering at
+    // random, they don't back up unless there's no alternative. If they
+    // don't have to move, they attack. And, of course, dead dwarves don't do
+    // much of anything.
+    game.dtotal = 0;
+    let mut attack = 0;
+    let mut stick = 0;
+    for i in 1..=NDWARVES {
+        if game.dloc[i] == 0 {
+            continue;
+        }
+        // Fill tk with all the places this dwarf might go (1-based).
+        let mut tk = [0 as Loc; 21];
+        let mut j = 1;
+        let mut kk = TKEY[game.dloc[i] as usize];
+        if kk != 0 {
+            loop {
+                let entry = TRAVEL[kk];
+                game.newloc = entry.destval;
+                // Have we avoided a dwarf encounter?
+                let avoided = entry.desttype != DestType::Goto
+                    || !indeep(game.newloc)
+                    || game.newloc == game.odloc[i]
+                    || (j > 1 && game.newloc == tk[j - 1])
+                    // This can't actually happen.
+                    || j >= tk.len() - 1
+                    || game.newloc == game.dloc[i]
+                    || forced(game.newloc)
+                    || (i == PIRATE && cndbit(game.newloc, COND_NOARRR))
+                    || entry.nodwarves;
+                if !avoided {
+                    tk[j] = game.newloc;
+                    j += 1;
                 }
-            }
-            tk[j_0 as usize] = game.odloc[i_1 as usize];
-            if j_0 >= 2 as ::core::ffi::c_uint {
-                j_0 = j_0.wrapping_sub(1);
-            }
-            j_0 = (1 as int32_t + randrange(&mut game, j_0 as int32_t)) as ::core::ffi::c_uint;
-            game.odloc[i_1 as usize] = game.dloc[i_1 as usize];
-            game.dloc[i_1 as usize] = tk[j_0 as usize];
-            game.dseen[i_1 as usize] = (game.dseen[i_1 as usize] != 0
-                && (game.loc >= LOC_MISTHALL as ::core::ffi::c_int
-                    && !(tstbit(
-                        *(&raw mut conditions as *mut ::core::ffi::c_long).offset(game.loc as isize)
-                            as ::core::ffi::c_int,
-                        5 as ::core::ffi::c_int,
-                    ) as ::core::ffi::c_int
-                        != 0
-                        || tstbit(
-                            *(&raw mut conditions as *mut ::core::ffi::c_long)
-                                .offset(game.loc as isize)
-                                as ::core::ffi::c_int,
-                            7 as ::core::ffi::c_int,
-                        ) as ::core::ffi::c_int
-                            != 0))
-                || (game.dloc[i_1 as usize] == game.loc || game.odloc[i_1 as usize] == game.loc))
-                as ::core::ffi::c_int;
-            if !(game.dseen[i_1 as usize] == 0) {
-                game.dloc[i_1 as usize] = game.loc;
-                if !spotted_by_pirate(i_1) {
-                    game.dtotal += 1;
-                    if game.odloc[i_1 as usize] == game.dloc[i_1 as usize] {
-                        attack += 1;
-                        if game.knfloc >= 0 as ::core::ffi::c_int {
-                            game.knfloc = game.loc as ::core::ffi::c_int;
-                        }
-                        if randrange(&mut game, 1000 as int32_t)
-                            < 95 as int32_t * (game.dflag as int32_t - 2 as int32_t)
-                        {
-                            stick += 1;
-                        }
-                    }
+                kk += 1;
+                if entry.stop {
+                    break;
                 }
             }
         }
-        i_1 += 1;
+        tk[j] = game.odloc[i];
+        if j >= 2 {
+            j -= 1;
+        }
+        let j = 1 + randrange(game, j as i32) as usize;
+        game.odloc[i] = game.dloc[i];
+        game.dloc[i] = tk[j];
+        game.dseen[i] = (game.dseen[i] && indeep(game.loc))
+            || (game.dloc[i] == game.loc || game.odloc[i] == game.loc);
+        if !game.dseen[i] {
+            continue;
+        }
+        game.dloc[i] = game.loc;
+        if spotted_by_pirate(game, i) {
+            continue;
+        }
+        // This threatening little dwarf is in the room with the player!
+        game.dtotal += 1;
+        if game.odloc[i] == game.dloc[i] {
+            attack += 1;
+            if game.knfloc >= 0 {
+                game.knfloc = game.loc;
+            }
+            if randrange(game, 1000) < 95 * (game.dflag - 2) {
+                stick += 1;
+            }
+        }
     }
-    if game.dtotal == 0 as ::core::ffi::c_int {
-        return true_0 != 0;
+
+    // Now we know what's happening. Let's tell the poor sucker about it.
+    if game.dtotal == 0 {
+        return true;
     }
-    rspeak(
-        if game.dtotal == 1 as ::core::ffi::c_int {
-            DWARF_SINGLE as ::core::ffi::c_int as vocab_t
-        } else {
-            DWARF_PACK as ::core::ffi::c_int as vocab_t
-        },
-        game.dtotal,
-    );
-    if attack == 0 as ::core::ffi::c_int {
-        return true_0 != 0;
+    let msg = if game.dtotal == 1 { DWARF_SINGLE } else { DWARF_PACK };
+    rspeak_with(game, msg, &[game.dtotal.into()]);
+    if attack == 0 {
+        return true;
     }
-    if game.dflag == 2 as ::core::ffi::c_int {
-        game.dflag = 3 as ::core::ffi::c_int;
+    if game.dflag == 2 {
+        game.dflag = 3;
     }
-    if attack > 1 as ::core::ffi::c_int {
-        rspeak(THROWN_KNIVES as ::core::ffi::c_int as vocab_t, attack);
-        rspeak(
-            if stick > 1 as ::core::ffi::c_int {
-                MULTIPLE_HITS as ::core::ffi::c_int as vocab_t
-            } else if stick == 1 as ::core::ffi::c_int {
-                ONE_HIT as ::core::ffi::c_int as vocab_t
-            } else {
-                NONE_HIT as ::core::ffi::c_int as vocab_t
-            },
-            stick,
-        );
+    if attack > 1 {
+        rspeak_with(game, THROWN_KNIVES, &[attack.into()]);
+        let msg = match stick {
+            0 => NONE_HIT,
+            1 => ONE_HIT,
+            _ => MULTIPLE_HITS,
+        };
+        rspeak_with(game, msg, &[stick.into()]);
     } else {
-        rspeak(KNIFE_THROWN as ::core::ffi::c_int as vocab_t);
-        rspeak(if stick != 0 {
-            GETS_YOU as ::core::ffi::c_int as vocab_t
-        } else {
-            MISSES_YOU as ::core::ffi::c_int as vocab_t
-        });
+        rspeak(game, KNIFE_THROWN);
+        rspeak(game, if stick != 0 { GETS_YOU } else { MISSES_YOU });
     }
-    if stick == 0 as ::core::ffi::c_int {
-        return true_0 != 0;
+    if stick == 0 {
+        return true;
     }
     game.oldlc2 = game.loc;
-    return false_0 != 0;
+    false
 }
-unsafe extern "C" fn croak() {
-    let mut query: *const ::core::ffi::c_char =
-        (*(&raw const obituaries as *const obituary_t).offset(game.numdie as isize)).query;
-    let mut yes_response: *const ::core::ffi::c_char =
-        (*(&raw const obituaries as *const obituary_t).offset(game.numdie as isize)).yes_response;
+
+/// "You're dead, Jim."
+///
+/// If the current location is zero, it means the clown got themselves
+/// killed. We'll allow this NDEATHS times. Each death results in a message
+/// (obituaries[n]) which offers reincarnation; if accepted, this results in
+/// the matching yes-response. The last time, if they want another chance,
+/// they get a snide remark as we exit. When reincarnated, all objects being
+/// carried get dropped at game.oldlc2 (presumably the last place prior to
+/// being killed) without change of props. The loop runs backwards to assure
+/// that the bird is dropped before the cage. (This kluge could be changed
+/// once we're sure all references to bird and cage are done by keywords.)
+/// The lamp is a special case (it wouldn't do to leave it in the cave). It
+/// is turned off and left outside the building (only if it was being
+/// carried, of course). The player is left inside the building (and heaven
+/// help them if they try to xyzzy back into the cave without the lamp!).
+/// game.oldloc is zapped so they can't just "retreat".
+fn croak(game: &mut Game) {
+    let obituary = OBITUARIES[game.numdie as usize];
+
     game.numdie += 1;
+
     if game.closng {
-        rspeak(DEATH_CLOSING as ::core::ffi::c_int as vocab_t);
-        terminate(&game, Termination::EndGame);
+        // Died during closing time. No resurrection. Tally up a death and
+        // exit.
+        rspeak(game, DEATH_CLOSING);
+        terminate(game, Termination::EndGame);
     } else if !yes(
-        query,
-        yes_response,
-        *(&raw mut arbitrary_messages as *mut *const ::core::ffi::c_char)
-            .offset(OK_MAN as ::core::ffi::c_int as isize),
+        game,
+        Some(obituary.query),
+        Some(obituary.yes_response),
+        ARBITRARY_MESSAGES[OK_MAN as usize],
     ) || game.numdie == NDEATHS
     {
-        terminate(&game, Termination::EndGame);
+        // The player doesn't want to try again, or has used all of their
+        // lives.
+        terminate(game, Termination::EndGame);
     } else {
-        game.place[OIL as ::core::ffi::c_int as usize] = LOC_NOWHERE as ::core::ffi::c_int as loc_t;
-        game.place[WATER as ::core::ffi::c_int as usize] =
-            game.place[OIL as ::core::ffi::c_int as usize];
-        if game.place[LAMP as ::core::ffi::c_int as usize] == CARRIED {
-            game.prop[LAMP as ::core::ffi::c_int as usize] = LAMP_DARK;
+        // Empty the liquids in the player's inventory, turn off the lamp,
+        // and drop all items where they died.
+        game.place[WATER as usize] = LOC_NOWHERE;
+        game.place[OIL as usize] = LOC_NOWHERE;
+        if game.toting(LAMP) {
+            game.prop[LAMP as usize] = LAMP_DARK;
         }
-        let mut j: ::core::ffi::c_int = 1 as ::core::ffi::c_int;
-        while j <= NOBJECTS {
-            let mut i: ::core::ffi::c_int = NOBJECTS + 1 as ::core::ffi::c_int - j;
-            if game.place[i as usize] == CARRIED {
-                drop_0(&mut game, 
-                    i as obj_t,
-                    if i == LAMP as ::core::ffi::c_int {
-                        LOC_START as ::core::ffi::c_int as loc_t
-                    } else {
-                        game.oldlc2
-                    },
-                );
+        for obj in (1..=NOBJECTS).rev() {
+            if game.toting(obj) {
+                // Always leave the lamp where it's accessible aboveground.
+                let where_ = if obj == LAMP { LOC_START } else { game.oldlc2 };
+                drop(game, obj, where_);
             }
-            j += 1;
         }
-        game.newloc = LOC_BUILDING as ::core::ffi::c_int as loc_t;
-        game.loc = game.newloc;
-        game.oldloc = game.loc;
-    };
-}
-unsafe extern "C" fn describe_location() {
-    let mut msg: *const ::core::ffi::c_char = (*(&raw const locations as *const location_t)
-        .offset(game.loc as isize))
-    .description
-    .small;
-    if game.abbrev[game.loc as usize] % game.abbnum == 0 as ::core::ffi::c_int || msg.is_null() {
-        msg = (*(&raw const locations as *const location_t).offset(game.loc as isize))
-            .description
-            .big;
-    }
-    if !tstbit(
-        *(&raw mut conditions as *mut ::core::ffi::c_long).offset(game.loc as isize)
-            as ::core::ffi::c_int,
-        8 as ::core::ffi::c_int,
-    ) && (!tstbit(
-        *(&raw mut conditions as *mut ::core::ffi::c_long).offset(game.loc as isize)
-            as ::core::ffi::c_int,
-        0 as ::core::ffi::c_int,
-    ) && (game.prop[LAMP as ::core::ffi::c_int as usize] == LAMP_DARK
-        || !(game.place[LAMP as ::core::ffi::c_int as usize] == game.loc
-            || game.fixed[LAMP as ::core::ffi::c_int as usize] == game.loc
-            || game.place[LAMP as ::core::ffi::c_int as usize] == CARRIED)))
-    {
-        msg = *(&raw mut arbitrary_messages as *mut *const ::core::ffi::c_char)
-            .offset(PITCH_DARK as ::core::ffi::c_int as isize);
-    }
-    if game.place[BEAR as ::core::ffi::c_int as usize] == CARRIED {
-        rspeak(TAME_BEAR as ::core::ffi::c_int as vocab_t);
-    }
-    speak(msg);
-    if game.loc == LOC_Y2 as ::core::ffi::c_int
-        && randrange(&mut game, 100 as int32_t) < 25 as int32_t
-        && !game.closng
-    {
-        rspeak(SAYS_PLUGH as ::core::ffi::c_int as vocab_t);
+        game.loc = LOC_BUILDING;
+        game.oldloc = LOC_BUILDING;
+        game.newloc = LOC_BUILDING;
     }
 }
-unsafe extern "C" fn traveleq(mut a: ::core::ffi::c_int, mut b: ::core::ffi::c_int) -> bool {
-    return (*(&raw const travel as *const travelop_t).offset(a as isize)).condtype
-        == (*(&raw const travel as *const travelop_t).offset(b as isize)).condtype
-        && (*(&raw const travel as *const travelop_t).offset(a as isize)).condarg1
-            == (*(&raw const travel as *const travelop_t).offset(b as isize)).condarg1
-        && (*(&raw const travel as *const travelop_t).offset(a as isize)).condarg2
-            == (*(&raw const travel as *const travelop_t).offset(b as isize)).condarg2
-        && (*(&raw const travel as *const travelop_t).offset(a as isize)).desttype
-            as ::core::ffi::c_uint
-            == (*(&raw const travel as *const travelop_t).offset(b as isize)).desttype
-                as ::core::ffi::c_uint
-        && (*(&raw const travel as *const travelop_t).offset(a as isize)).destval
-            == (*(&raw const travel as *const travelop_t).offset(b as isize)).destval;
+
+/// Describe the location to the user.
+fn describe_location(game: &mut Game) {
+    let description = LOCATIONS[game.loc as usize].description;
+    let mut msg = description.small;
+
+    if game.abbrev[game.loc as usize] % game.abbnum == 0 || msg.is_none() {
+        msg = description.big;
+    }
+
+    if !forced(game.loc) && game.dark() {
+        msg = ARBITRARY_MESSAGES[PITCH_DARK as usize];
+    }
+
+    if game.toting(BEAR) {
+        rspeak(game, TAME_BEAR);
+    }
+
+    speak(game, msg);
+
+    if game.loc == LOC_Y2 && pct(game, 25) && !game.closng {
+        rspeak(game, SAYS_PLUGH);
+    }
 }
-unsafe extern "C" fn playermove(mut motion: ::core::ffi::c_int) {
-    let mut scratchloc: ::core::ffi::c_int = 0;
-    let mut travel_entry: ::core::ffi::c_int = *(&raw const tkey as *const ::core::ffi::c_long)
-        .offset(game.loc as isize)
-        as ::core::ffi::c_int;
+
+/// Are two travel entries equal for purposes of skip after failed
+/// condition?
+fn traveleq(a: usize, b: usize) -> bool {
+    let (a, b) = (&TRAVEL[a], &TRAVEL[b]);
+    a.condtype == b.condtype
+        && a.condarg1 == b.condarg1
+        && a.condarg2 == b.condarg2
+        && a.desttype == b.desttype
+        && a.destval == b.destval
+}
+
+/// Skip past the travel entries that are equivalent to `entry`.
+fn skip_equivalent_entries(entry: usize) -> usize {
+    let mut next = entry;
+    loop {
+        if TRAVEL[next].stop {
+            bug(BugType::ConditionalTravelEntryWithNoAlteration);
+        }
+        next += 1;
+        if !traveleq(entry, next) {
+            return next;
+        }
+    }
+}
+
+/// Given the current location in game.loc, and a motion verb number in
+/// `motion`, put the new location in game.newloc. The current location is
+/// saved in game.oldloc in case the player wants to retreat. The current
+/// game.oldloc is saved in game.oldlc2, in case they die. (If they do,
+/// game.newloc will be limbo, and game.oldloc will be what killed them, so
+/// we need game.oldlc2, which is the last place they were safe.)
+fn playermove(game: &mut Game, mut motion: Vocab) {
+    let mut travel_entry = TKEY[game.loc as usize];
     game.newloc = game.loc;
-    if travel_entry == 0 as ::core::ffi::c_int {
-        bug(
-            LOCATION_HAS_NO_TRAVEL_ENTRIES,
-            b"LOCATION_HAS_NO_TRAVEL_ENTRIES\0" as *const u8 as *const ::core::ffi::c_char,
-        );
+    if travel_entry == 0 {
+        bug(BugType::LocationHasNoTravelEntries);
     }
-    if motion == NUL as ::core::ffi::c_int {
+    if motion == NUL {
         return;
-    } else if motion == BACK as ::core::ffi::c_int {
-        motion = game.oldloc as ::core::ffi::c_int;
-        if tstbit(
-            *(&raw mut conditions as *mut ::core::ffi::c_long).offset(motion as isize)
-                as ::core::ffi::c_int,
-            8 as ::core::ffi::c_int,
-        ) {
-            motion = game.oldlc2 as ::core::ffi::c_int;
+    } else if motion == BACK {
+        // Handle "go back". Look for a verb which goes from game.loc to
+        // game.oldloc, or to game.oldlc2 if game.oldloc has forced motion.
+        // te_tmp saves entry -> forced loc -> previous loc.
+        motion = game.oldloc;
+        if forced(motion) {
+            motion = game.oldlc2;
         }
         game.oldlc2 = game.oldloc;
         game.oldloc = game.loc;
-        if tstbit(
-            *(&raw mut conditions as *mut ::core::ffi::c_long).offset(game.loc as isize)
-                as ::core::ffi::c_int,
-            4 as ::core::ffi::c_int,
-        ) {
-            rspeak(TWIST_TURN as ::core::ffi::c_int as vocab_t);
+        if cndbit(game.loc, COND_NOBACK) {
+            rspeak(game, TWIST_TURN);
             return;
         }
         if motion == game.loc {
-            rspeak(FORGOT_PATH as ::core::ffi::c_int as vocab_t);
+            rspeak(game, FORGOT_PATH);
             return;
         }
-        let mut te_tmp: ::core::ffi::c_int = 0 as ::core::ffi::c_int;
+
+        let mut te_tmp = 0;
         loop {
-            let mut desttype: desttype_t =
-                (*(&raw const travel as *const travelop_t).offset(travel_entry as isize)).desttype;
-            scratchloc = (*(&raw const travel as *const travelop_t).offset(travel_entry as isize))
-                .destval as ::core::ffi::c_int;
-            if desttype as ::core::ffi::c_uint
-                != dest_goto as ::core::ffi::c_int as ::core::ffi::c_uint
-                || scratchloc != motion
-            {
-                if desttype as ::core::ffi::c_uint
-                    == dest_goto as ::core::ffi::c_int as ::core::ffi::c_uint
+            let entry = TRAVEL[travel_entry];
+            let scratchloc = entry.destval;
+            if entry.desttype != DestType::Goto || scratchloc != motion {
+                if entry.desttype == DestType::Goto
+                    && forced(scratchloc)
+                    && TRAVEL[TKEY[scratchloc as usize]].destval == motion
                 {
-                    if tstbit(
-                        *(&raw mut conditions as *mut ::core::ffi::c_long)
-                            .offset(scratchloc as isize)
-                            as ::core::ffi::c_int,
-                        8 as ::core::ffi::c_int,
-                    ) as ::core::ffi::c_int
-                        != 0
-                        && (*(&raw const travel as *const travelop_t).offset(
-                            *(&raw const tkey as *const ::core::ffi::c_long)
-                                .offset(scratchloc as isize) as isize,
-                        ))
-                        .destval
-                            == motion as ::core::ffi::c_long
-                    {
-                        te_tmp = travel_entry;
-                    }
+                    te_tmp = travel_entry;
                 }
-                if !(*(&raw const travel as *const travelop_t).offset(travel_entry as isize)).stop {
+                if !entry.stop {
+                    // Go to the next travel entry for this location.
                     travel_entry += 1;
                     continue;
-                } else {
-                    travel_entry = te_tmp;
-                    if travel_entry == 0 as ::core::ffi::c_int {
-                        rspeak(NOT_CONNECTED as ::core::ffi::c_int as vocab_t);
-                        return;
-                    }
+                }
+                // We've reached the end of travel entries for game.loc.
+                travel_entry = te_tmp;
+                if travel_entry == 0 {
+                    rspeak(game, NOT_CONNECTED);
+                    return;
                 }
             }
-            motion = (*(&raw const travel as *const travelop_t).offset(travel_entry as isize))
-                .motion as ::core::ffi::c_int;
-            travel_entry = *(&raw const tkey as *const ::core::ffi::c_long)
-                .offset(game.loc as isize) as ::core::ffi::c_int;
-            break;
+
+            motion = TRAVEL[travel_entry].motion;
+            travel_entry = TKEY[game.loc as usize];
+            break; // fall through to ordinary travel
         }
-    } else if motion == LOOK as ::core::ffi::c_int {
-        if game.detail < 3 as ::core::ffi::c_int {
-            rspeak(NO_MORE_DETAIL as ::core::ffi::c_int as vocab_t);
+    } else if motion == LOOK {
+        // Look. Can't give more detail. Pretend it wasn't dark (though it
+        // may now be dark) so the player won't fall into a pit while staring
+        // into the gloom.
+        if game.detail < 3 {
+            rspeak(game, NO_MORE_DETAIL);
         }
         game.detail += 1;
-        game.wzdark = false_0 != 0;
-        game.abbrev[game.loc as usize] = 0 as ::core::ffi::c_int;
+        game.wzdark = false;
+        game.abbrev[game.loc as usize] = 0;
         return;
-    } else if motion == CAVE as ::core::ffi::c_int {
-        rspeak(
-            if (tstbit(
-                *(&raw mut conditions as *mut ::core::ffi::c_long).offset(game.loc as isize)
-                    as ::core::ffi::c_int,
-                5 as ::core::ffi::c_int,
-            ) as ::core::ffi::c_int
-                != 0
-                || tstbit(
-                    *(&raw mut conditions as *mut ::core::ffi::c_long).offset(game.loc as isize)
-                        as ::core::ffi::c_int,
-                    7 as ::core::ffi::c_int,
-                ) as ::core::ffi::c_int
-                    != 0)
-                && game.loc != LOC_GRATE as ::core::ffi::c_int
-            {
-                FOLLOW_STREAM as ::core::ffi::c_int as vocab_t
-            } else {
-                NEED_DETAIL as ::core::ffi::c_int as vocab_t
-            },
-        );
+    } else if motion == CAVE {
+        // Cave. Different messages depending on whether above ground.
+        let msg = if outside(game.loc) && game.loc != LOC_GRATE {
+            FOLLOW_STREAM
+        } else {
+            NEED_DETAIL
+        };
+        rspeak(game, msg);
         return;
     } else {
+        // None of the specials.
         game.oldlc2 = game.oldloc;
         game.oldloc = game.loc;
     }
-    while !((*(&raw const travel as *const travelop_t).offset(travel_entry as isize)).motion
-        == 1 as ::core::ffi::c_long
-        || (*(&raw const travel as *const travelop_t).offset(travel_entry as isize)).motion
-            == motion as ::core::ffi::c_long)
-    {
-        if (*(&raw const travel as *const travelop_t).offset(travel_entry as isize)).stop {
-            match motion {
-                43 | 44 | 46 | 45 | 47 | 50 | 49 | 48 | 29 | 30 => {
-                    rspeak(BAD_DIRECTION as ::core::ffi::c_int as vocab_t);
-                }
-                7 | 36 | 37 => {
-                    rspeak(UNSURE_FACING as ::core::ffi::c_int as vocab_t);
-                }
-                11 | 19 => {
-                    rspeak(NO_INOUT_HERE as ::core::ffi::c_int as vocab_t);
-                }
-                62 | 65 => {
-                    rspeak(NOTHING_HAPPENS as ::core::ffi::c_int as vocab_t);
-                }
-                17 => {
-                    rspeak(WHICH_WAY as ::core::ffi::c_int as vocab_t);
-                }
-                _ => {
-                    rspeak(CANT_APPLY as ::core::ffi::c_int as vocab_t);
-                }
-            }
+
+    // Look for a way to fulfil the motion verb passed in; travel_entry
+    // indexes the beginning of the motion entries for here (game.loc).
+    loop {
+        let entry = &TRAVEL[travel_entry];
+        if entry.terminates() || entry.motion == motion {
+            break;
+        }
+        if entry.stop {
+            // Couldn't find an entry matching the motion word passed in.
+            // Various messages depending on word given.
+            let msg = match motion {
+                EAST | WEST | SOUTH | NORTH | NE | NW | SW | SE | UP | DOWN => BAD_DIRECTION,
+                FORWARD | LEFT | RIGHT => UNSURE_FACING,
+                OUTSIDE | INSIDE => NO_INOUT_HERE,
+                XYZZY | PLUGH => NOTHING_HAPPENS,
+                CRAWL => WHICH_WAY,
+                _ => CANT_APPLY,
+            };
+            rspeak(game, msg);
             return;
         }
         travel_entry += 1;
     }
+
+    // (ESR) We've found a destination that goes with the motion verb. Next
+    // we need to check any conditional(s) on this destination, and possibly
+    // on following entries.
     loop {
+        // Skip entries whose conditions fail.
         loop {
-            let mut condtype: condtype_t = (*(&raw const travel as *const travelop_t)
-                .offset(travel_entry as isize))
-            .condtype as condtype_t;
-            let mut condarg1: ::core::ffi::c_int = (*(&raw const travel as *const travelop_t)
-                .offset(travel_entry as isize))
-            .condarg1 as ::core::ffi::c_int;
-            let mut condarg2: ::core::ffi::c_int = (*(&raw const travel as *const travelop_t)
-                .offset(travel_entry as isize))
-            .condarg2 as ::core::ffi::c_int;
-            if (condtype as ::core::ffi::c_uint)
-                < cond_not as ::core::ffi::c_int as ::core::ffi::c_uint
-            {
-                if condtype as ::core::ffi::c_uint
-                    == cond_goto as ::core::ffi::c_int as ::core::ffi::c_uint
-                    || condtype as ::core::ffi::c_uint
-                        == cond_pct as ::core::ffi::c_int as ::core::ffi::c_uint
-                {
-                    if condarg1 == 0 as ::core::ffi::c_int
-                        || randrange(&mut game, 100 as int32_t) < condarg1 as int32_t
-                    {
-                        break;
-                    }
-                } else if game.place[condarg1 as usize] == CARRIED
-                    || condtype as ::core::ffi::c_uint
-                        == cond_with as ::core::ffi::c_int as ::core::ffi::c_uint
-                        && (game.place[condarg1 as usize] == game.loc
-                            || game.fixed[condarg1 as usize] == game.loc)
-                {
-                    break;
+            let entry = TRAVEL[travel_entry];
+            let (condarg1, condarg2) = (entry.condarg1, entry.condarg2);
+            let satisfied = match entry.condtype {
+                // YAML N and [pct N] conditionals.
+                CondType::Goto | CondType::Pct => condarg1 == 0 || pct(game, condarg1),
+                // YAML [with OBJ] clause.
+                CondType::Carry | CondType::With => {
+                    game.toting(condarg1) || (entry.condtype == CondType::With && game.at(condarg1))
                 }
-            } else if game.prop[condarg1 as usize] != condarg2 {
+                // YAML [not OBJ STATE] clause.
+                CondType::Not => game.prop[condarg1 as usize] != condarg2,
+            };
+            if satisfied {
                 break;
             }
-            let mut te_tmp_0: ::core::ffi::c_int = travel_entry;
-            loop {
-                if (*(&raw const travel as *const travelop_t).offset(te_tmp_0 as isize)).stop {
-                    bug(
-                        CONDITIONAL_TRAVEL_ENTRY_WITH_NO_ALTERATION,
-                        b"CONDITIONAL_TRAVEL_ENTRY_WITH_NO_ALTERATION\0" as *const u8
-                            as *const ::core::ffi::c_char,
-                    );
-                }
-                te_tmp_0 += 1;
-                if !traveleq(travel_entry, te_tmp_0) {
-                    break;
-                }
+            // We arrive here on conditional failure. Skip to the next
+            // non-matching destination.
+            travel_entry = skip_equivalent_entries(travel_entry);
+        }
+
+        // Found an eligible rule, now execute it.
+        let entry = TRAVEL[travel_entry];
+        game.newloc = entry.destval;
+        match entry.desttype {
+            DestType::Goto => return,
+            DestType::Speak => {
+                // Execute a speak rule.
+                rspeak(game, game.newloc);
+                game.newloc = game.loc;
+                return;
             }
-            travel_entry = te_tmp_0;
-        }
-        let mut desttype_0: desttype_t =
-            (*(&raw const travel as *const travelop_t).offset(travel_entry as isize)).desttype;
-        game.newloc = (*(&raw const travel as *const travelop_t).offset(travel_entry as isize))
-            .destval as loc_t;
-        if desttype_0 as ::core::ffi::c_uint
-            == dest_goto as ::core::ffi::c_int as ::core::ffi::c_uint
-        {
-            return;
-        }
-        if desttype_0 as ::core::ffi::c_uint
-            == dest_speak as ::core::ffi::c_int as ::core::ffi::c_uint
-        {
-            rspeak(game.newloc as vocab_t);
-            game.newloc = game.loc;
-            return;
-        } else {
-            match game.newloc {
+            DestType::Special => match game.newloc {
                 1 => {
-                    game.newloc = (if game.loc == LOC_PLOVER as ::core::ffi::c_int {
-                        LOC_ALCOVE as ::core::ffi::c_int
-                    } else {
-                        LOC_PLOVER as ::core::ffi::c_int
-                    }) as loc_t;
-                    if game.holdng > 1 as ::core::ffi::c_int
-                        || game.holdng == 1 as ::core::ffi::c_int
-                            && !(game.place[EMERALD as ::core::ffi::c_int as usize] == CARRIED)
-                    {
+                    // Special travel 1. Plover-alcove passage. Can carry only
+                    // the emerald. Note: the travel table must include
+                    // "useless" entries going through the passage, which can
+                    // never be used for actual motion, but can be spotted by
+                    // "go back".
+                    game.newloc = if game.loc == LOC_PLOVER { LOC_ALCOVE } else { LOC_PLOVER };
+                    if game.holdng > 1 || (game.holdng == 1 && !game.toting(EMERALD)) {
                         game.newloc = game.loc;
-                        rspeak(MUST_DROP as ::core::ffi::c_int as vocab_t);
+                        rspeak(game, MUST_DROP);
                     }
                     return;
                 }
                 2 => {
-                    drop_0(&mut game, EMERALD as ::core::ffi::c_int as obj_t, game.loc);
-                    let mut te_tmp_1: ::core::ffi::c_int = travel_entry;
-                    loop {
-                        if (*(&raw const travel as *const travelop_t).offset(te_tmp_1 as isize))
-                            .stop
-                        {
-                            bug(
-                                CONDITIONAL_TRAVEL_ENTRY_WITH_NO_ALTERATION,
-                                b"CONDITIONAL_TRAVEL_ENTRY_WITH_NO_ALTERATION\0" as *const u8
-                                    as *const ::core::ffi::c_char,
-                            );
-                        }
-                        te_tmp_1 += 1;
-                        if !traveleq(travel_entry, te_tmp_1) {
-                            break;
-                        }
-                    }
-                    travel_entry = te_tmp_1;
+                    // Special travel 2. Plover transport. Drop the emerald
+                    // (only use special travel if toting it), so the player
+                    // is forced to use the plover-passage to get it out.
+                    // Having dropped it, go back and pretend they weren't
+                    // carrying it after all.
+                    drop(game, EMERALD, game.loc);
+                    travel_entry = skip_equivalent_entries(travel_entry);
+                    continue;
                 }
                 3 => {
-                    if game.prop[TROLL as ::core::ffi::c_int as usize] == TROLL_PAIDONCE {
-                        pspeak(
-                            TROLL as ::core::ffi::c_int as vocab_t,
-                            look,
-                            true_0 != 0,
-                            TROLL_PAIDONCE,
-                        );
-                        game.prop[TROLL as ::core::ffi::c_int as usize] = TROLL_UNPAID;
-                        move_0(
-                            TROLL2 as ::core::ffi::c_int as obj_t,
-                            LOC_NOWHERE as ::core::ffi::c_int as loc_t,
-                        );
-                        move_0(TROLL2 as ::core::ffi::c_int as obj_t + NOBJECTS, IS_FREE);
-                        move_0(
-                            TROLL as ::core::ffi::c_int as obj_t,
-                            (*(&raw const objects as *const object_t)
-                                .offset(TROLL as ::core::ffi::c_int as isize))
-                            .plac as loc_t,
-                        );
-                        move_0(
-                            TROLL as ::core::ffi::c_int as obj_t + NOBJECTS,
-                            (*(&raw const objects as *const object_t)
-                                .offset(TROLL as ::core::ffi::c_int as isize))
-                            .fixd as loc_t,
-                        );
-                        juggle(CHASM as ::core::ffi::c_int as obj_t);
+                    // Special travel 3. Troll bridge. Must be done only as
+                    // special motion so that dwarves won't wander across and
+                    // encounter the bear. (They won't follow the player
+                    // there because that region is forbidden to the pirate.)
+                    // If game.prop[TROLL] == TROLL_PAIDONCE, the player has
+                    // crossed since paying, so step out and block them.
+                    // (Standard travel entries check for
+                    // game.prop[TROLL] == TROLL_UNPAID.) Special stuff for
+                    // the bear.
+                    let troll = &OBJECTS[TROLL as usize];
+                    if game.prop[TROLL as usize] == TROLL_PAIDONCE {
+                        pspeak(game, TROLL, SpeakType::Look, true, TROLL_PAIDONCE);
+                        game.prop[TROLL as usize] = TROLL_UNPAID;
+                        destroy(game, TROLL2);
+                        move_object(game, TROLL2 + NOBJECTS, IS_FREE);
+                        move_object(game, TROLL, troll.plac);
+                        move_object(game, TROLL + NOBJECTS, troll.fixd);
+                        juggle(game, CHASM);
                         game.newloc = game.loc;
-                        return;
                     } else {
-                        game.newloc = (*(&raw const objects as *const object_t)
-                            .offset(TROLL as ::core::ffi::c_int as isize))
-                        .plac as loc_t
-                            + (*(&raw const objects as *const object_t)
-                                .offset(TROLL as ::core::ffi::c_int as isize))
-                            .fixd as loc_t
-                            - game.loc;
-                        if game.prop[TROLL as ::core::ffi::c_int as usize] == TROLL_UNPAID {
-                            game.prop[TROLL as ::core::ffi::c_int as usize] = TROLL_PAIDONCE;
+                        game.newloc = troll.plac + troll.fixd - game.loc;
+                        if game.prop[TROLL as usize] == TROLL_UNPAID {
+                            game.prop[TROLL as usize] = TROLL_PAIDONCE;
                         }
-                        if !(game.place[BEAR as ::core::ffi::c_int as usize] == CARRIED) {
+                        if !game.toting(BEAR) {
                             return;
                         }
-                        state_change(CHASM as ::core::ffi::c_int as obj_t, BRIDGE_WRECKED);
-                        game.prop[TROLL as ::core::ffi::c_int as usize] = TROLL_GONE;
-                        drop_0(&mut game, BEAR as ::core::ffi::c_int as obj_t, game.newloc);
-                        game.fixed[BEAR as ::core::ffi::c_int as usize] = IS_FIXED as loc_t;
-                        game.prop[BEAR as ::core::ffi::c_int as usize] = BEAR_DEAD;
+                        state_change(game, CHASM, BRIDGE_WRECKED);
+                        game.prop[TROLL as usize] = TROLL_GONE;
+                        drop(game, BEAR, game.newloc);
+                        game.fixed[BEAR as usize] = IS_FIXED;
+                        game.prop[BEAR as usize] = BEAR_DEAD;
                         game.oldlc2 = game.newloc;
-                        croak();
-                        return;
+                        croak(game);
                     }
+                    return;
                 }
-                _ => {
-                    bug(
-                        SPECIAL_TRAVEL_500_GT_L_GT_300_EXCEEDS_GOTO_LIST,
-                        b"SPECIAL_TRAVEL_500_GT_L_GT_300_EXCEEDS_GOTO_LIST\0" as *const u8
-                            as *const ::core::ffi::c_char,
-                    );
-                }
-            }
+                _ => bug(BugType::SpecialTravel500GtLGt300ExceedsGotoList),
+            },
         }
     }
 }
-unsafe extern "C" fn lampcheck() {
-    if game.prop[LAMP as ::core::ffi::c_int as usize] == LAMP_BRIGHT {
+
+/// Check game limit and lamp timers.
+fn lampcheck(game: &mut Game) {
+    if game.prop[LAMP as usize] == LAMP_BRIGHT {
         game.limit -= 1;
     }
+
+    // Another way we can force an end to things is by having the lamp give
+    // out. When it gets close, we come here to warn the player. The first
+    // arm checks if the lamp and fresh batteries are here, in which case we
+    // replace the batteries and continue. The second is for other cases of
+    // the lamp dying. Even after it goes out, the player can explore outside
+    // for a while if desired.
     if game.limit <= WARNTIME {
-        if (game.place[BATTERY as ::core::ffi::c_int as usize] == game.loc
-            || game.fixed[BATTERY as ::core::ffi::c_int as usize] == game.loc
-            || game.place[BATTERY as ::core::ffi::c_int as usize] == CARRIED)
-            && game.prop[BATTERY as ::core::ffi::c_int as usize] == FRESH_BATTERIES
-            && (game.place[LAMP as ::core::ffi::c_int as usize] == game.loc
-                || game.fixed[LAMP as ::core::ffi::c_int as usize] == game.loc
-                || game.place[LAMP as ::core::ffi::c_int as usize] == CARRIED)
+        if game.here(BATTERY)
+            && game.prop[BATTERY as usize] == FRESH_BATTERIES
+            && game.here(LAMP)
         {
-            rspeak(REPLACE_BATTERIES as ::core::ffi::c_int as vocab_t);
-            game.prop[BATTERY as ::core::ffi::c_int as usize] = DEAD_BATTERIES;
+            rspeak(game, REPLACE_BATTERIES);
+            game.prop[BATTERY as usize] = DEAD_BATTERIES;
             game.limit += BATTERYLIFE;
-            game.lmwarn = false_0 != 0;
-        } else if !game.lmwarn
-            && (game.place[LAMP as ::core::ffi::c_int as usize] == game.loc
-                || game.fixed[LAMP as ::core::ffi::c_int as usize] == game.loc
-                || game.place[LAMP as ::core::ffi::c_int as usize] == CARRIED)
-        {
-            game.lmwarn = true_0 != 0;
-            if game.prop[BATTERY as ::core::ffi::c_int as usize] == DEAD_BATTERIES {
-                rspeak(MISSING_BATTERIES as ::core::ffi::c_int as vocab_t);
-            } else if game.place[BATTERY as ::core::ffi::c_int as usize]
-                == LOC_NOWHERE as ::core::ffi::c_int
-            {
-                rspeak(LAMP_DIM as ::core::ffi::c_int as vocab_t);
+            game.lmwarn = false;
+        } else if !game.lmwarn && game.here(LAMP) {
+            game.lmwarn = true;
+            let msg = if game.prop[BATTERY as usize] == DEAD_BATTERIES {
+                MISSING_BATTERIES
+            } else if game.place[BATTERY as usize] == LOC_NOWHERE {
+                LAMP_DIM
             } else {
-                rspeak(GET_BATTERIES as ::core::ffi::c_int as vocab_t);
-            }
+                GET_BATTERIES
+            };
+            rspeak(game, msg);
         }
     }
-    if game.limit == 0 as ::core::ffi::c_int {
-        game.limit = -(1 as ::core::ffi::c_int) as turn_t;
-        game.prop[LAMP as ::core::ffi::c_int as usize] = LAMP_DARK;
-        if game.place[LAMP as ::core::ffi::c_int as usize] == game.loc
-            || game.fixed[LAMP as ::core::ffi::c_int as usize] == game.loc
-            || game.place[LAMP as ::core::ffi::c_int as usize] == CARRIED
-        {
-            rspeak(LAMP_OUT as ::core::ffi::c_int as vocab_t);
+    if game.limit == 0 {
+        game.limit = -1;
+        game.prop[LAMP as usize] = LAMP_DARK;
+        if game.here(LAMP) {
+            rspeak(game, LAMP_OUT);
         }
     }
 }
-unsafe extern "C" fn closecheck() -> bool {
-    let mut i: ::core::ffi::c_int = 0 as ::core::ffi::c_int;
-    while i < NTHRESHOLDS {
-        if game.turns
-            == (*(&raw const turn_thresholds as *const turn_threshold_t).offset(i as isize))
-                .threshold
-                + 1 as ::core::ffi::c_int
-        {
-            game.trnluz += (*(&raw const turn_thresholds as *const turn_threshold_t)
-                .offset(i as isize))
-            .point_loss;
-            speak(
-                (*(&raw const turn_thresholds as *const turn_threshold_t).offset(i as isize))
-                    .message,
-            );
+
+/// Handle the closing of the cave. The cave closes "clock1" turns after
+/// the last treasure has been located (including the pirate's chest, which
+/// may of course never show up). Note that the treasures need not have been
+/// taken yet, just located. Hence clock1 must be large enough to get out of
+/// the cave (it only ticks while inside the cave). When it hits zero, we
+/// start closing the cave, and then sit back and wait for the player to try
+/// to get out. If they don't within clock2 turns, we close the cave; if they
+/// do try, we assume they panic, and give them a few additional turns to get
+/// frantic before we close. When clock2 hits zero, we transport them into
+/// the final puzzle. Note that the puzzle depends upon all sorts of random
+/// things. For instance, there must be no water or oil, since there are
+/// beanstalks which we don't want to be able to water, since the code can't
+/// handle it. Also, we can have no keys, since there is a grate (having
+/// moved the fixed object!) there separating the player from all the
+/// treasures. Most of these problems arise from the use of negative prop
+/// numbers to suppress the object descriptions until the player has
+/// actually moved the objects.
+///
+/// Returns true if the cave is closed.
+fn closecheck(game: &mut Game) -> bool {
+    // If a turn threshold has been met, apply penalties and tell the player
+    // about it.
+    for threshold in TURN_THRESHOLDS.iter() {
+        if game.turns == threshold.threshold + 1 {
+            game.trnluz += threshold.point_loss;
+            speak(game, Some(threshold.message));
         }
-        i += 1;
     }
-    if game.tally == 0 as ::core::ffi::c_int
-        && (game.loc >= LOC_MISTHALL as ::core::ffi::c_int
-            && !(tstbit(
-                *(&raw mut conditions as *mut ::core::ffi::c_long).offset(game.loc as isize)
-                    as ::core::ffi::c_int,
-                5 as ::core::ffi::c_int,
-            ) as ::core::ffi::c_int
-                != 0
-                || tstbit(
-                    *(&raw mut conditions as *mut ::core::ffi::c_long).offset(game.loc as isize)
-                        as ::core::ffi::c_int,
-                    7 as ::core::ffi::c_int,
-                ) as ::core::ffi::c_int
-                    != 0))
-        && game.loc != LOC_Y2 as ::core::ffi::c_int
-    {
+
+    // Don't tick game.clock1 unless well into cave (and not at Y2).
+    if game.tally == 0 && indeep(game.loc) && game.loc != LOC_Y2 {
         game.clock1 -= 1;
     }
-    if game.clock1 == 0 as ::core::ffi::c_int {
-        game.prop[GRATE as ::core::ffi::c_int as usize] = GRATE_CLOSED;
-        game.prop[FISSURE as ::core::ffi::c_int as usize] = UNBRIDGED;
-        let mut i_0: ::core::ffi::c_int = 1 as ::core::ffi::c_int;
-        while i_0 <= NDWARVES {
-            game.dseen[i_0 as usize] = false_0;
-            game.dloc[i_0 as usize] = LOC_NOWHERE as ::core::ffi::c_int as loc_t;
-            i_0 += 1;
+
+    // When the first warning comes, we lock the grate, destroy the bridge,
+    // kill all the dwarves (and the pirate), remove the troll and bear
+    // (unless dead), and set "closng" to true. Leave the dragon; too much
+    // trouble to move it. From now until clock2 runs out, the player cannot
+    // unlock the grate, move to any location outside the cave, or create
+    // the bridge. Nor can they be resurrected if they die. Note that the
+    // snake is already gone, since they got to the treasure accessible only
+    // via the hall of the mountain king. Also, they've been in the giant
+    // room (to get eggs), so we can refer to it. Also also, they've gotten
+    // the pearl, so we know the bivalve is an oyster. *And*, the dwarves
+    // must have been activated, since we've found the chest.
+    if game.clock1 == 0 {
+        game.prop[GRATE as usize] = GRATE_CLOSED;
+        game.prop[FISSURE as usize] = UNBRIDGED;
+        for i in 1..=NDWARVES {
+            game.dseen[i] = false;
+            game.dloc[i] = LOC_NOWHERE;
         }
-        move_0(
-            TROLL as ::core::ffi::c_int as obj_t,
-            LOC_NOWHERE as ::core::ffi::c_int as loc_t,
-        );
-        move_0(TROLL as ::core::ffi::c_int as obj_t + NOBJECTS, IS_FREE);
-        move_0(
-            TROLL2 as ::core::ffi::c_int as obj_t,
-            (*(&raw const objects as *const object_t).offset(TROLL as ::core::ffi::c_int as isize))
-                .plac as loc_t,
-        );
-        move_0(
-            TROLL2 as ::core::ffi::c_int as obj_t + NOBJECTS,
-            (*(&raw const objects as *const object_t).offset(TROLL as ::core::ffi::c_int as isize))
-                .fixd as loc_t,
-        );
-        juggle(CHASM as ::core::ffi::c_int as obj_t);
-        if game.prop[BEAR as ::core::ffi::c_int as usize] != BEAR_DEAD {
-            move_0(
-                BEAR as ::core::ffi::c_int as obj_t,
-                LOC_NOWHERE as ::core::ffi::c_int as loc_t,
-            );
+        let troll = &OBJECTS[TROLL as usize];
+        destroy(game, TROLL);
+        move_object(game, TROLL + NOBJECTS, IS_FREE);
+        move_object(game, TROLL2, troll.plac);
+        move_object(game, TROLL2 + NOBJECTS, troll.fixd);
+        juggle(game, CHASM);
+        if game.prop[BEAR as usize] != BEAR_DEAD {
+            destroy(game, BEAR);
         }
-        game.prop[CHAIN as ::core::ffi::c_int as usize] = CHAIN_HEAP;
-        game.fixed[CHAIN as ::core::ffi::c_int as usize] = IS_FREE as loc_t;
-        game.prop[AXE as ::core::ffi::c_int as usize] = AXE_HERE;
-        game.fixed[AXE as ::core::ffi::c_int as usize] = IS_FREE as loc_t;
-        rspeak(CAVE_CLOSING as ::core::ffi::c_int as vocab_t);
-        game.clock1 = -(1 as ::core::ffi::c_int) as turn_t;
-        game.closng = true_0 != 0;
+        game.prop[CHAIN as usize] = CHAIN_HEAP;
+        game.fixed[CHAIN as usize] = IS_FREE;
+        game.prop[AXE as usize] = AXE_HERE;
+        game.fixed[AXE as usize] = IS_FREE;
+        rspeak(game, CAVE_CLOSING);
+        game.clock1 = -1;
+        game.closng = true;
         return game.closed;
-    } else if game.clock1 < 0 as ::core::ffi::c_int {
+    } else if game.clock1 < 0 {
         game.clock2 -= 1;
     }
-    if game.clock2 == 0 as ::core::ffi::c_int {
-        game.prop[BOTTLE as ::core::ffi::c_int as usize] = put(
-            BOTTLE as ::core::ffi::c_int as obj_t,
-            LOC_NE as ::core::ffi::c_int,
-            EMPTY_BOTTLE,
-        ) as ::core::ffi::c_int;
-        game.prop[PLANT as ::core::ffi::c_int as usize] = put(
-            PLANT as ::core::ffi::c_int as obj_t,
-            LOC_NE as ::core::ffi::c_int,
-            PLANT_THIRSTY,
-        ) as ::core::ffi::c_int;
-        game.prop[OYSTER as ::core::ffi::c_int as usize] = put(
-            OYSTER as ::core::ffi::c_int as obj_t,
-            LOC_NE as ::core::ffi::c_int,
-            STATE_FOUND,
-        ) as ::core::ffi::c_int;
-        game.prop[LAMP as ::core::ffi::c_int as usize] = put(
-            LAMP as ::core::ffi::c_int as obj_t,
-            LOC_NE as ::core::ffi::c_int,
-            LAMP_DARK,
-        ) as ::core::ffi::c_int;
-        game.prop[ROD as ::core::ffi::c_int as usize] = put(
-            ROD as ::core::ffi::c_int as obj_t,
-            LOC_NE as ::core::ffi::c_int,
-            STATE_FOUND,
-        ) as ::core::ffi::c_int;
-        game.prop[DWARF as ::core::ffi::c_int as usize] = put(
-            DWARF as ::core::ffi::c_int as obj_t,
-            LOC_NE as ::core::ffi::c_int,
-            0 as ::core::ffi::c_int,
-        ) as ::core::ffi::c_int;
-        game.loc = LOC_NE as ::core::ffi::c_int as loc_t;
-        game.oldloc = LOC_NE as ::core::ffi::c_int as loc_t;
-        game.newloc = LOC_NE as ::core::ffi::c_int as loc_t;
-        put(
-            GRATE as ::core::ffi::c_int as obj_t,
-            LOC_SW as ::core::ffi::c_int,
-            0 as ::core::ffi::c_int,
-        );
-        put(
-            SIGN as ::core::ffi::c_int as obj_t,
-            LOC_SW as ::core::ffi::c_int,
-            0 as ::core::ffi::c_int,
-        );
-        game.prop[SIGN as ::core::ffi::c_int as usize] = ENDGAME_SIGN;
-        game.prop[SNAKE as ::core::ffi::c_int as usize] = put(
-            SNAKE as ::core::ffi::c_int as obj_t,
-            LOC_SW as ::core::ffi::c_int,
-            SNAKE_CHASED,
-        ) as ::core::ffi::c_int;
-        game.prop[BIRD as ::core::ffi::c_int as usize] = put(
-            BIRD as ::core::ffi::c_int as obj_t,
-            LOC_SW as ::core::ffi::c_int,
-            BIRD_CAGED,
-        ) as ::core::ffi::c_int;
-        game.prop[CAGE as ::core::ffi::c_int as usize] = put(
-            CAGE as ::core::ffi::c_int as obj_t,
-            LOC_SW as ::core::ffi::c_int,
-            STATE_FOUND,
-        ) as ::core::ffi::c_int;
-        game.prop[ROD2 as ::core::ffi::c_int as usize] = put(
-            ROD2 as ::core::ffi::c_int as obj_t,
-            LOC_SW as ::core::ffi::c_int,
-            STATE_FOUND,
-        ) as ::core::ffi::c_int;
-        game.prop[PILLOW as ::core::ffi::c_int as usize] = put(
-            PILLOW as ::core::ffi::c_int as obj_t,
-            LOC_SW as ::core::ffi::c_int,
-            STATE_FOUND,
-        ) as ::core::ffi::c_int;
-        game.prop[MIRROR as ::core::ffi::c_int as usize] = put(
-            MIRROR as ::core::ffi::c_int as obj_t,
-            LOC_NE as ::core::ffi::c_int,
-            STATE_FOUND,
-        ) as ::core::ffi::c_int;
-        game.fixed[MIRROR as ::core::ffi::c_int as usize] = LOC_SW as ::core::ffi::c_int as loc_t;
-        let mut i_1: ::core::ffi::c_int = 1 as ::core::ffi::c_int;
-        while i_1 <= NOBJECTS {
-            if game.place[i_1 as usize] == CARRIED {
-                move_0(i_1 as obj_t, LOC_NOWHERE as ::core::ffi::c_int as loc_t);
+    if game.clock2 == 0 {
+        // Once the player has panicked, and clock2 has run out, we come here
+        // to set up the storage room. The room has two locations, hardwired
+        // as LOC_NE and LOC_SW. At the ne end, we place empty bottles, a
+        // nursery of plants, a bed of oysters, a pile of lamps, rods with
+        // stars, sleeping dwarves, and the player. At the sw end we place a
+        // grate over treasures, snake pit, covey of caged birds, more rods,
+        // and pillows. A mirror stretches across one wall. Many of the
+        // objects come from known locations and/or states (e.g. the snake
+        // is known to have been destroyed and needn't be carried away from
+        // its old "place"), making the various objects be handled
+        // differently. We also drop all other objects the player might be
+        // carrying (lest they have some which could cause trouble, such as
+        // the keys). We describe the flash of light and trundle back.
+        let stash = |game: &mut Game, obj: Obj, loc: Loc, pval: i32| {
+            game.prop[obj as usize] = put(game, obj, loc, pval);
+        };
+        stash(game, BOTTLE, LOC_NE, EMPTY_BOTTLE);
+        stash(game, PLANT, LOC_NE, PLANT_THIRSTY);
+        stash(game, OYSTER, LOC_NE, STATE_FOUND);
+        stash(game, LAMP, LOC_NE, LAMP_DARK);
+        stash(game, ROD, LOC_NE, STATE_FOUND);
+        stash(game, DWARF, LOC_NE, 0);
+        game.loc = LOC_NE;
+        game.oldloc = LOC_NE;
+        game.newloc = LOC_NE;
+        // Leave the grate with normal (non-negative) property. Reuse sign.
+        put(game, GRATE, LOC_SW, 0);
+        put(game, SIGN, LOC_SW, 0);
+        game.prop[SIGN as usize] = ENDGAME_SIGN;
+        stash(game, SNAKE, LOC_SW, SNAKE_CHASED);
+        stash(game, BIRD, LOC_SW, BIRD_CAGED);
+        stash(game, CAGE, LOC_SW, STATE_FOUND);
+        stash(game, ROD2, LOC_SW, STATE_FOUND);
+        stash(game, PILLOW, LOC_SW, STATE_FOUND);
+
+        stash(game, MIRROR, LOC_NE, STATE_FOUND);
+        game.fixed[MIRROR as usize] = LOC_SW;
+
+        for obj in 1..=NOBJECTS {
+            if game.toting(obj) {
+                destroy(game, obj);
             }
-            i_1 += 1;
         }
-        rspeak(CAVE_CLOSED as ::core::ffi::c_int as vocab_t);
-        game.closed = true_0 != 0;
+
+        rspeak(game, CAVE_CLOSED);
+        game.closed = true;
         return game.closed;
     }
-    lampcheck();
-    return false_0 != 0;
+
+    lampcheck(game);
+    false
 }
-unsafe extern "C" fn listobjects() {
-    if !(!tstbit(
-        *(&raw mut conditions as *mut ::core::ffi::c_long).offset(game.loc as isize)
-            as ::core::ffi::c_int,
-        0 as ::core::ffi::c_int,
-    ) && (game.prop[LAMP as ::core::ffi::c_int as usize] == LAMP_DARK
-        || !(game.place[LAMP as ::core::ffi::c_int as usize] == game.loc
-            || game.fixed[LAMP as ::core::ffi::c_int as usize] == game.loc
-            || game.place[LAMP as ::core::ffi::c_int as usize] == CARRIED)))
-    {
-        game.abbrev[game.loc as usize] += 1;
-        let mut current_block_11: u64;
-        let mut i: ::core::ffi::c_int = game.atloc[game.loc as usize];
-        while i != 0 as ::core::ffi::c_int {
-            let mut obj: obj_t = i as obj_t;
-            if obj > NOBJECTS {
-                obj = (obj as ::core::ffi::c_int - NOBJECTS) as obj_t;
-            }
-            if !(obj == STEPS as ::core::ffi::c_int
-                && game.place[NUGGET as ::core::ffi::c_int as usize] == CARRIED)
-            {
-                if game.prop[obj as usize] < 0 as ::core::ffi::c_int {
-                    if game.closed {
-                        current_block_11 = 6239978542346980191;
-                    } else {
-                        game.prop[obj as usize] = STATE_FOUND;
-                        if obj == RUG as ::core::ffi::c_int {
-                            game.prop[RUG as ::core::ffi::c_int as usize] = RUG_DRAGON;
-                        }
-                        if obj == CHAIN as ::core::ffi::c_int {
-                            game.prop[CHAIN as ::core::ffi::c_int as usize] = CHAINING_BEAR;
-                        }
-                        game.tally -= 1;
-                        current_block_11 = 1841672684692190573;
-                    }
-                } else {
-                    current_block_11 = 1841672684692190573;
-                }
-                match current_block_11 {
-                    6239978542346980191 => {}
-                    _ => {
-                        let mut kk: ::core::ffi::c_int = game.prop[obj as usize];
-                        if obj == STEPS as ::core::ffi::c_int {
-                            kk = if game.loc == game.fixed[STEPS as ::core::ffi::c_int as usize] {
-                                STEPS_UP
-                            } else {
-                                STEPS_DOWN
-                            };
-                        }
-                        pspeak(obj as vocab_t, look, true_0 != 0, kk);
-                    }
-                }
-            }
-            i = game.link[i as usize] as ::core::ffi::c_int;
-        }
+
+/// Print out descriptions of objects at this location. If not closing and
+/// property value is negative, tally off another treasure. The rug is a
+/// special case; once seen, its game.prop is RUG_DRAGON (dragon on it) till
+/// the dragon is killed. Similarly for the chain; game.prop is initially
+/// CHAINING_BEAR (locked to bear). These hacks are because game.prop=0 is
+/// needed to get full score.
+fn listobjects(game: &mut Game) {
+    if game.dark() {
+        return;
     }
-}
-#[no_mangle]
-pub unsafe extern "C" fn preprocess_command(mut command: *mut command_t) -> bool {
-    if (*command).word[0 as ::core::ffi::c_int as usize].type_0 as ::core::ffi::c_uint
-        == MOTION as ::core::ffi::c_int as ::core::ffi::c_uint
-        && (*command).word[0 as ::core::ffi::c_int as usize].id == ENTER as ::core::ffi::c_int
-        && ((*command).word[1 as ::core::ffi::c_int as usize].id == STREAM as ::core::ffi::c_int
-            || (*command).word[1 as ::core::ffi::c_int as usize].id == WATER as ::core::ffi::c_int)
-    {
-        if (if tstbit(
-            *(&raw mut conditions as *mut ::core::ffi::c_long).offset(game.loc as isize)
-                as ::core::ffi::c_int,
-            2 as ::core::ffi::c_int,
-        ) as ::core::ffi::c_int
-            != 0
-        {
-            (if tstbit(
-                *(&raw mut conditions as *mut ::core::ffi::c_long).offset(game.loc as isize)
-                    as ::core::ffi::c_int,
-                1 as ::core::ffi::c_int,
-            ) as ::core::ffi::c_int
-                != 0
-            {
-                OIL as ::core::ffi::c_int
+    game.abbrev[game.loc as usize] += 1;
+    let mut i = game.atloc[game.loc as usize];
+    while i != 0 {
+        let next = game.link[i as usize];
+        let obj = if i > NOBJECTS { i - NOBJECTS } else { i };
+        i = next;
+
+        if obj == STEPS && game.toting(NUGGET) {
+            continue;
+        }
+        if game.prop[obj as usize] < 0 {
+            if game.closed {
+                continue;
+            }
+            game.prop[obj as usize] = STATE_FOUND;
+            if obj == RUG {
+                game.prop[RUG as usize] = RUG_DRAGON;
+            }
+            if obj == CHAIN {
+                game.prop[CHAIN as usize] = CHAINING_BEAR;
+            }
+            game.tally -= 1;
+            // Note: There used to be a test here to see whether the player
+            // had blown it so badly that they could never ever see the
+            // remaining treasures, and if so the lamp was zapped to 35
+            // turns. But the tests were too simple-minded; things like
+            // killing the bird before the snake was gone (can never see
+            // jewelry), and doing it "right" was hopeless. E.G., could cross
+            // troll bridge several times, using up all available treasures,
+            // breaking vase, using coins to buy batteries, etc., and
+            // eventually never be able to get across again. If bottle were
+            // left on far side, could then never get eggs or trident, and
+            // the effects propagate. So the whole thing was flushed. Anyone
+            // who makes such a gross blunder isn't likely to find everything
+            // else anyway (so goes the rationalisation).
+        }
+        let state = if obj == STEPS {
+            if game.loc == game.fixed[STEPS as usize] {
+                STEPS_UP
             } else {
-                WATER as ::core::ffi::c_int
-            })
+                STEPS_DOWN
+            }
         } else {
-            NO_OBJECT as ::core::ffi::c_int
-        }) == WATER as ::core::ffi::c_int
-        {
-            rspeak(FEET_WET as ::core::ffi::c_int as vocab_t);
-        } else {
-            rspeak(WHERE_QUERY as ::core::ffi::c_int as vocab_t);
-        }
-    } else {
-        if (*command).word[0 as ::core::ffi::c_int as usize].type_0 as ::core::ffi::c_uint
-            == OBJECT as ::core::ffi::c_int as ::core::ffi::c_uint
-        {
-            if (*command).word[1 as ::core::ffi::c_int as usize].type_0 as ::core::ffi::c_uint
-                == ACTION as ::core::ffi::c_int as ::core::ffi::c_uint
-            {
-                let mut stage: command_word_t = (*command).word[0 as ::core::ffi::c_int as usize];
-                (*command).word[0 as ::core::ffi::c_int as usize] =
-                    (*command).word[1 as ::core::ffi::c_int as usize];
-                (*command).word[1 as ::core::ffi::c_int as usize] = stage;
-            }
-            if (*command).word[0 as ::core::ffi::c_int as usize].id == GRATE as ::core::ffi::c_int {
-                (*command).word[0 as ::core::ffi::c_int as usize].type_0 = MOTION;
-                if game.loc == LOC_START as ::core::ffi::c_int
-                    || game.loc == LOC_VALLEY as ::core::ffi::c_int
-                    || game.loc == LOC_SLIT as ::core::ffi::c_int
-                {
-                    (*command).word[0 as ::core::ffi::c_int as usize].id =
-                        DEPRESSION as ::core::ffi::c_int as vocab_t;
-                }
-                if game.loc == LOC_COBBLE as ::core::ffi::c_int
-                    || game.loc == LOC_DEBRIS as ::core::ffi::c_int
-                    || game.loc == LOC_AWKWARD as ::core::ffi::c_int
-                    || game.loc == LOC_BIRD as ::core::ffi::c_int
-                    || game.loc == LOC_PITTOP as ::core::ffi::c_int
-                {
-                    (*command).word[0 as ::core::ffi::c_int as usize].id =
-                        ENTRANCE as ::core::ffi::c_int as vocab_t;
-                }
-            }
-            if ((*command).word[0 as ::core::ffi::c_int as usize].id == WATER as ::core::ffi::c_int
-                || (*command).word[0 as ::core::ffi::c_int as usize].id
-                    == OIL as ::core::ffi::c_int)
-                && ((*command).word[1 as ::core::ffi::c_int as usize].id
-                    == PLANT as ::core::ffi::c_int
-                    || (*command).word[1 as ::core::ffi::c_int as usize].id
-                        == DOOR as ::core::ffi::c_int)
-            {
-                if game.place[(*command).word[1 as ::core::ffi::c_int as usize].id as usize]
-                    == game.loc
-                    || game.fixed[(*command).word[1 as ::core::ffi::c_int as usize].id as usize]
-                        == game.loc
-                {
-                    (*command).word[1 as ::core::ffi::c_int as usize] =
-                        (*command).word[0 as ::core::ffi::c_int as usize];
-                    (*command).word[0 as ::core::ffi::c_int as usize].id =
-                        POUR as ::core::ffi::c_int as vocab_t;
-                    (*command).word[0 as ::core::ffi::c_int as usize].type_0 = ACTION;
-                    strncpy(
-                        &raw mut (*(&raw mut (*command).word as *mut command_word_t)
-                            .offset(0 as ::core::ffi::c_int as isize))
-                        .raw as *mut ::core::ffi::c_char,
-                        b"pour\0" as *const u8 as *const ::core::ffi::c_char,
-                        (LINESIZE - 1 as ::core::ffi::c_int) as size_t,
-                    );
-                }
-            }
-            if (*command).word[0 as ::core::ffi::c_int as usize].id == CAGE as ::core::ffi::c_int
-                && (*command).word[1 as ::core::ffi::c_int as usize].id
-                    == BIRD as ::core::ffi::c_int
-                && (game.place[CAGE as ::core::ffi::c_int as usize] == game.loc
-                    || game.fixed[CAGE as ::core::ffi::c_int as usize] == game.loc
-                    || game.place[CAGE as ::core::ffi::c_int as usize] == CARRIED)
-                && (game.place[BIRD as ::core::ffi::c_int as usize] == game.loc
-                    || game.fixed[BIRD as ::core::ffi::c_int as usize] == game.loc
-                    || game.place[BIRD as ::core::ffi::c_int as usize] == CARRIED)
-            {
-                (*command).word[0 as ::core::ffi::c_int as usize].id =
-                    CARRY as ::core::ffi::c_int as vocab_t;
-                (*command).word[0 as ::core::ffi::c_int as usize].type_0 = ACTION;
-            }
-        }
-        if (*command).word[0 as ::core::ffi::c_int as usize].type_0 as ::core::ffi::c_uint
-            == NO_WORD_TYPE as ::core::ffi::c_int as ::core::ffi::c_uint
-        {
-            (*command).word[0 as ::core::ffi::c_int as usize].type_0 = MOTION;
-        }
-        (*command).state = PREPROCESSED;
-        return true_0 != 0;
+            game.prop[obj as usize]
+        };
+        pspeak(game, obj, SpeakType::Look, true, state);
     }
-    return false_0 != 0;
 }
-unsafe extern "C" fn do_move() -> bool {
-    if (tstbit(
-        *(&raw mut conditions as *mut ::core::ffi::c_long).offset(game.newloc as isize)
-            as ::core::ffi::c_int,
-        5 as ::core::ffi::c_int,
-    ) as ::core::ffi::c_int
-        != 0
-        || tstbit(
-            *(&raw mut conditions as *mut ::core::ffi::c_long).offset(game.newloc as isize)
-                as ::core::ffi::c_int,
-            7 as ::core::ffi::c_int,
-        ) as ::core::ffi::c_int
-            != 0)
-        && game.newloc != 0 as ::core::ffi::c_int
-        && game.closng as ::core::ffi::c_int != 0
+
+/// Pre-process a command to tease out a few specific cases:
+/// - "enter water" or "enter stream": weird specific case that gets the
+///   user wet, and then kicks us back to get another command
+/// - `<object> <verb>`: irregular form of input, but should be allowed. We
+///   switch back to `<verb> <object>` form for further processing.
+/// - "grate": if in a location with a grate, we move to that grate. If
+///   we're in a number of other places, we move to the entrance.
+/// - "water plant", "oil plant", "water door", "oil door": change to "pour
+///   water" or "pour oil" based on context
+/// - "cage bird": if the bird is present, we change to "carry bird"
+///
+/// Returns true if pre-processing is complete, and we're ready to move to
+/// the primary command processing, false otherwise.
+fn preprocess_command(game: &mut Game, command: &mut Command) -> bool {
+    if command.word[0].kind == WordType::Motion
+        && command.word[0].id == ENTER
+        && (command.word[1].id == STREAM || command.word[1].id == WATER)
     {
-        rspeak(EXIT_CLOSED as ::core::ffi::c_int as vocab_t);
+        let msg = if liqloc(game.loc) == WATER { FEET_WET } else { WHERE_QUERY };
+        rspeak(game, msg);
+        return false;
+    }
+
+    if command.word[0].kind == WordType::Object {
+        // From OV to VO form.
+        if command.word[1].kind == WordType::Action {
+            command.word.swap(0, 1);
+        }
+
+        if command.word[0].id == GRATE {
+            command.word[0].kind = WordType::Motion;
+            if [LOC_START, LOC_VALLEY, LOC_SLIT].contains(&game.loc) {
+                command.word[0].id = DEPRESSION;
+            }
+            if [LOC_COBBLE, LOC_DEBRIS, LOC_AWKWARD, LOC_BIRD, LOC_PITTOP].contains(&game.loc) {
+                command.word[0].id = ENTRANCE;
+            }
+        }
+        if (command.word[0].id == WATER || command.word[0].id == OIL)
+            && (command.word[1].id == PLANT || command.word[1].id == DOOR)
+            && game.at(command.word[1].id)
+        {
+            command.word[1] = command.word[0].clone();
+            command.word[0].id = POUR;
+            command.word[0].kind = WordType::Action;
+            command.word[0].raw = "pour".to_string();
+        }
+        if command.word[0].id == CAGE
+            && command.word[1].id == BIRD
+            && game.here(CAGE)
+            && game.here(BIRD)
+        {
+            command.word[0].id = CARRY;
+            command.word[0].kind = WordType::Action;
+        }
+    }
+
+    // If no word type is given for the first word, we assume it's a motion.
+    if command.word[0].kind == WordType::NoWordType {
+        command.word[0].kind = WordType::Motion;
+    }
+
+    command.state = CommandState::Preprocessed;
+    true
+}
+
+/// Actually execute the move to the new location and dwarf movement.
+fn do_move(game: &mut Game) -> bool {
+    // Can't leave cave once it's closing (except by main office).
+    if outside(game.newloc) && game.newloc != 0 && game.closng {
+        rspeak(game, EXIT_CLOSED);
         game.newloc = game.loc;
         if !game.panic {
-            game.clock2 = PANICTIME as turn_t;
+            game.clock2 = PANICTIME;
         }
-        game.panic = true_0 != 0;
+        game.panic = true;
     }
-    if game.newloc != game.loc
-        && !tstbit(
-            *(&raw mut conditions as *mut ::core::ffi::c_long).offset(game.loc as isize)
-                as ::core::ffi::c_int,
-            8 as ::core::ffi::c_int,
-        )
-        && !tstbit(
-            *(&raw mut conditions as *mut ::core::ffi::c_long).offset(game.loc as isize)
-                as ::core::ffi::c_int,
-            3 as ::core::ffi::c_int,
-        )
-    {
-        let mut i: size_t = 1 as size_t;
-        while i <= (NDWARVES - 1 as ::core::ffi::c_int) as size_t {
-            if game.odloc[i as usize] == game.newloc && game.dseen[i as usize] != 0 {
-                game.newloc = game.loc;
-                rspeak(DWARF_BLOCK as ::core::ffi::c_int as vocab_t);
-                break;
-            } else {
-                i = i.wrapping_add(1);
-            }
+
+    // See if a dwarf has seen the player and has come from where they want
+    // to go. If so, the dwarf's blocking the way. If coming from a place
+    // forbidden to the pirate (dwarves rooted in place) let them get out
+    // (and attacked).
+    if game.newloc != game.loc && !forced(game.loc) && !cndbit(game.loc, COND_NOARRR) {
+        let blocked = (1..NDWARVES).any(|i| game.odloc[i] == game.newloc && game.dseen[i]);
+        if blocked {
+            game.newloc = game.loc;
+            rspeak(game, DWARF_BLOCK);
         }
     }
     game.loc = game.newloc;
-    if !dwarfmove() {
-        croak();
+
+    if !dwarfmove(game) {
+        croak(game);
     }
-    if game.loc == LOC_NOWHERE as ::core::ffi::c_int {
-        croak();
+
+    if game.loc == LOC_NOWHERE {
+        croak(game);
     }
-    if !tstbit(
-        *(&raw mut conditions as *mut ::core::ffi::c_long).offset(game.loc as isize)
-            as ::core::ffi::c_int,
-        8 as ::core::ffi::c_int,
-    ) && (!tstbit(
-        *(&raw mut conditions as *mut ::core::ffi::c_long).offset(game.loc as isize)
-            as ::core::ffi::c_int,
-        0 as ::core::ffi::c_int,
-    ) && (game.prop[LAMP as ::core::ffi::c_int as usize] == LAMP_DARK
-        || !(game.place[LAMP as ::core::ffi::c_int as usize] == game.loc
-            || game.fixed[LAMP as ::core::ffi::c_int as usize] == game.loc
-            || game.place[LAMP as ::core::ffi::c_int as usize] == CARRIED)))
-        && game.wzdark as ::core::ffi::c_int != 0
-        && randrange(&mut game, 100 as int32_t) < 35 as int32_t
-    {
-        rspeak(PIT_FALL as ::core::ffi::c_int as vocab_t);
+
+    // The easiest way to get killed is to fall into a pit in pitch
+    // darkness.
+    if !forced(game.loc) && game.dark() && game.wzdark && pct(game, 35) {
+        rspeak(game, PIT_FALL);
         game.oldlc2 = game.loc;
-        croak();
-        return false_0 != 0;
+        croak(game);
+        return false;
     }
-    return true_0 != 0;
+
+    true
 }
-unsafe extern "C" fn do_command() -> bool {
-    static mut command: command_t = command_t {
-        part: unknown,
-        word: [command_word_t {
-            raw: [0; 1024],
-            id: 0,
-            type_0: NO_WORD_TYPE,
-        }; 2],
-        verb: 0,
-        obj: 0,
-        state: EMPTY,
-    };
-    clear_command(&raw mut command);
-    while command.state as ::core::ffi::c_uint
-        != EXECUTED as ::core::ffi::c_int as ::core::ffi::c_uint
-    {
-        describe_location();
-        if tstbit(
-            *(&raw mut conditions as *mut ::core::ffi::c_long).offset(game.loc as isize)
-                as ::core::ffi::c_int,
-            8 as ::core::ffi::c_int,
-        ) {
-            playermove(HERE as ::core::ffi::c_int);
-            return true_0 != 0;
+
+/// Get and execute a command. Returns false at end of input.
+fn do_command(game: &mut Game, command: &mut Command) -> bool {
+    clear_command(game, command);
+
+    // Describe the current location and (maybe) get the next command.
+    while command.state != CommandState::Executed {
+        describe_location(game);
+
+        if forced(game.loc) {
+            playermove(game, HERE);
+            return true;
         }
-        listobjects();
-        clear_command(&raw mut command);
-        while command.state as ::core::ffi::c_uint
-            <= GIVEN as ::core::ffi::c_int as ::core::ffi::c_uint
-        {
+
+        listobjects(game);
+
+        // Command not yet given; keep getting commands from the user until
+        // a valid command is both given and executed.
+        clear_command(game, command);
+        while command.state <= CommandState::Given {
             if game.closed {
-                if game.prop[OYSTER as ::core::ffi::c_int as usize] < 0 as ::core::ffi::c_int
-                    && game.place[OYSTER as ::core::ffi::c_int as usize] == CARRIED
-                {
-                    pspeak(
-                        OYSTER as ::core::ffi::c_int as vocab_t,
-                        look,
-                        true_0 != 0,
-                        1 as ::core::ffi::c_int,
-                    );
+                // If closing time, check for any objects being toted with
+                // game.prop < 0 and stash them. This way objects won't be
+                // described until they've been picked up and put down
+                // separate from their respective piles.
+                if game.prop[OYSTER as usize] < 0 && game.toting(OYSTER) {
+                    pspeak(game, OYSTER, SpeakType::Look, true, 1);
                 }
-                let mut i: size_t = 1 as size_t;
-                while i <= NOBJECTS as size_t {
-                    if game.place[i as usize] == CARRIED
-                        && game.prop[i as usize] < 0 as ::core::ffi::c_int
-                    {
-                        game.prop[i as usize] = -(1 as ::core::ffi::c_int) - game.prop[i as usize];
+                for obj in 1..=NOBJECTS {
+                    if game.toting(obj) && game.prop[obj as usize] < 0 {
+                        game.prop[obj as usize] = game.stashed(obj);
                     }
-                    i = i.wrapping_add(1);
                 }
             }
-            game.wzdark = !tstbit(
-                *(&raw mut conditions as *mut ::core::ffi::c_long).offset(game.loc as isize)
-                    as ::core::ffi::c_int,
-                0 as ::core::ffi::c_int,
-            ) && (game.prop[LAMP as ::core::ffi::c_int as usize] == LAMP_DARK
-                || !(game.place[LAMP as ::core::ffi::c_int as usize] == game.loc
-                    || game.fixed[LAMP as ::core::ffi::c_int as usize] == game.loc
-                    || game.place[LAMP as ::core::ffi::c_int as usize] == CARRIED));
-            if game.knfloc != LOC_NOWHERE as ::core::ffi::c_int && game.knfloc != game.loc {
-                game.knfloc = LOC_NOWHERE as ::core::ffi::c_int;
+
+            // Check to see if the room is dark. If the knife is here, and
+            // it's dark, the knife permanently disappears.
+            game.wzdark = game.dark();
+            if game.knfloc != LOC_NOWHERE && game.knfloc != game.loc {
+                game.knfloc = LOC_NOWHERE;
             }
-            while (command.state as ::core::ffi::c_uint)
-                < PREPROCESSED as ::core::ffi::c_int as ::core::ffi::c_uint
-            {
-                checkhints();
-                if !get_command_input(&raw mut command) {
-                    return false_0 != 0;
+
+            // Check for hints, get input from the user, increment the turn,
+            // and pre-process commands. Keep going until pre-processing is
+            // done.
+            while command.state < CommandState::Preprocessed {
+                checkhints(game);
+
+                // Get command input from the user.
+                if !get_command_input(game, command) {
+                    return false;
                 }
+
                 game.turns += 1;
-                preprocess_command(&raw mut command);
+                preprocess_command(game, command);
             }
-            if closecheck() {
-                return true_0 != 0;
+
+            // Check if the game is closed, and exit if it is.
+            if closecheck(game) {
+                return true;
             }
-            while command.state as ::core::ffi::c_uint
-                == PREPROCESSED as ::core::ffi::c_int as ::core::ffi::c_uint
-            {
-                command.state = PROCESSING;
-                if command.word[0 as ::core::ffi::c_int as usize].id == WORD_NOT_FOUND {
-                    sspeak(
-                        DONT_KNOW as ::core::ffi::c_int,
-                        &raw mut (*(&raw mut command.word as *mut command_word_t)
-                            .offset(0 as ::core::ffi::c_int as isize))
-                        .raw as *mut ::core::ffi::c_char,
-                    );
-                    clear_command(&raw mut command);
-                } else {
-                    if strncasecmp(
-                        &raw mut (*(&raw mut command.word as *mut command_word_t)
-                            .offset(0 as ::core::ffi::c_int as isize))
-                        .raw as *mut ::core::ffi::c_char,
-                        b"west\0" as *const u8 as *const ::core::ffi::c_char,
-                        ::core::mem::size_of::<[::core::ffi::c_char; 5]>() as size_t,
-                    ) == 0 as ::core::ffi::c_int
-                    {
-                        game.iwest += 1;
-                        if game.iwest == 10 as ::core::ffi::c_int {
-                            rspeak(W_IS_WEST as ::core::ffi::c_int as vocab_t);
-                        }
+
+            // Loop until all words in the command are processed.
+            while command.state == CommandState::Preprocessed {
+                command.state = CommandState::Processing;
+
+                if command.word[0].id == WORD_NOT_FOUND {
+                    // Gee, I don't understand.
+                    sspeak(DONT_KNOW, &command.word[0].raw);
+                    clear_command(game, command);
+                    continue;
+                }
+
+                // Give the user hints of shortcuts.
+                if command.word[0].raw.eq_ignore_ascii_case("west") {
+                    game.iwest += 1;
+                    if game.iwest == 10 {
+                        rspeak(game, W_IS_WEST);
                     }
-                    if strncasecmp(
-                        &raw mut (*(&raw mut command.word as *mut command_word_t)
-                            .offset(0 as ::core::ffi::c_int as isize))
-                        .raw as *mut ::core::ffi::c_char,
-                        b"go\0" as *const u8 as *const ::core::ffi::c_char,
-                        ::core::mem::size_of::<[::core::ffi::c_char; 3]>() as size_t,
-                    ) == 0 as ::core::ffi::c_int
-                        && command.word[1 as ::core::ffi::c_int as usize].id != WORD_EMPTY
-                    {
-                        game.igo += 1;
-                        if game.igo == 10 as ::core::ffi::c_int {
-                            rspeak(GO_UNNEEDED as ::core::ffi::c_int as vocab_t);
-                        }
+                }
+                if command.word[0].raw.eq_ignore_ascii_case("go") && command.word[1].id != WORD_EMPTY {
+                    game.igo += 1;
+                    if game.igo == 10 {
+                        rspeak(game, GO_UNNEEDED);
                     }
-                    match command.word[0 as ::core::ffi::c_int as usize].type_0
-                        as ::core::ffi::c_uint
-                    {
-                        1 => {
-                            playermove(
-                                command.word[0 as ::core::ffi::c_int as usize].id
-                                    as ::core::ffi::c_int,
-                            );
-                            command.state = EXECUTED;
+                }
+
+                match command.word[0].kind {
+                    WordType::Motion => {
+                        playermove(game, command.word[0].id);
+                        command.state = CommandState::Executed;
+                        continue;
+                    }
+                    WordType::Object => {
+                        command.part = SpeechPart::Unknown;
+                        command.obj = command.word[0].id;
+                    }
+                    WordType::Action => {
+                        command.part = if command.word[1].kind == WordType::Numeric {
+                            SpeechPart::Transitive
+                        } else {
+                            SpeechPart::Intransitive
+                        };
+                        command.verb = command.word[0].id;
+                    }
+                    WordType::Numeric => {
+                        if !game.settings.oldstyle {
+                            sspeak(DONT_KNOW, &command.word[0].raw);
+                            clear_command(game, command);
                             continue;
                         }
-                        2 => {
-                            command.part = unknown;
-                            command.obj =
-                                command.word[0 as ::core::ffi::c_int as usize].id as obj_t;
-                        }
-                        3 => {
-                            if command.word[1 as ::core::ffi::c_int as usize].type_0
-                                as ::core::ffi::c_uint
-                                == NUMERIC as ::core::ffi::c_int as ::core::ffi::c_uint
-                            {
-                                command.part = transitive;
-                            } else {
-                                command.part = intransitive;
-                            }
-                            command.verb =
-                                command.word[0 as ::core::ffi::c_int as usize].id as verb_t;
-                        }
-                        4 => {
-                            if !game.settings.oldstyle {
-                                sspeak(
-                                    DONT_KNOW as ::core::ffi::c_int,
-                                    &raw mut (*(&raw mut command.word as *mut command_word_t)
-                                        .offset(0 as ::core::ffi::c_int as isize))
-                                    .raw
-                                        as *mut ::core::ffi::c_char,
-                                );
-                                clear_command(&raw mut command);
-                                continue;
-                            }
-                        }
-                        _ => {
-                            bug(
-                                VOCABULARY_TYPE_N_OVER_1000_NOT_BETWEEN_0_AND_3,
-                                b"VOCABULARY_TYPE_N_OVER_1000_NOT_BETWEEN_0_AND_3\0" as *const u8
-                                    as *const ::core::ffi::c_char,
-                            );
-                        }
                     }
-                    match action(command) as ::core::ffi::c_uint {
-                        0 => {
-                            command.state = EXECUTED;
-                        }
-                        1 => {
-                            playermove(NUL as ::core::ffi::c_int);
-                            command.state = EXECUTED;
-                        }
-                        5 => {
-                            command.word[0 as ::core::ffi::c_int as usize] =
-                                command.word[1 as ::core::ffi::c_int as usize];
-                            command.word[1 as ::core::ffi::c_int as usize] = empty_command_word;
-                            command.state = PREPROCESSED;
-                        }
-                        6 => {
-                            command.word[0 as ::core::ffi::c_int as usize].raw
-                                [0 as ::core::ffi::c_int as usize] = ({
-                                let mut __res: ::core::ffi::c_int = 0;
-                                if ::core::mem::size_of::<::core::ffi::c_char>() as usize
-                                    > 1 as usize
-                                {
-                                    if 0 != 0 {
-                                        let mut __c: ::core::ffi::c_int =
-                                            command.word[0 as ::core::ffi::c_int as usize].raw
-                                                [0 as ::core::ffi::c_int as usize]
-                                                as ::core::ffi::c_int;
-                                        __res = (if __c < -(128 as ::core::ffi::c_int)
-                                            || __c > 255 as ::core::ffi::c_int
-                                        {
-                                            __c as __int32_t
-                                        } else {
-                                            *(*__ctype_toupper_loc()).offset(__c as isize)
-                                        })
-                                            as ::core::ffi::c_int;
-                                    } else {
-                                        __res = toupper(
-                                            command.word[0 as ::core::ffi::c_int as usize].raw
-                                                [0 as ::core::ffi::c_int as usize]
-                                                as ::core::ffi::c_int,
-                                        );
-                                    }
-                                } else {
-                                    __res = *(*__ctype_toupper_loc()).offset(
-                                        command.word[0 as ::core::ffi::c_int as usize].raw
-                                            [0 as ::core::ffi::c_int as usize]
-                                            as ::core::ffi::c_int
-                                            as isize,
-                                    )
-                                        as ::core::ffi::c_int;
-                                }
-                                __res
-                            })
-                                as ::core::ffi::c_char;
-                            sspeak(
-                                DO_WHAT as ::core::ffi::c_int,
-                                &raw mut (*(&raw mut command.word as *mut command_word_t)
-                                    .offset(0 as ::core::ffi::c_int as isize))
-                                .raw as *mut ::core::ffi::c_char,
-                            );
-                            command.obj = NO_OBJECT as ::core::ffi::c_int as obj_t;
-                            command.state = GIVEN;
-                        }
-                        4 => {
-                            command.state = GIVEN;
-                        }
-                        7 => {
-                            rspeak(DWARVES_AWAKEN as ::core::ffi::c_int as vocab_t);
-                            terminate(&game, Termination::EndGame);
-                        }
-                        3 => {
-                            clear_command(&raw mut command);
-                        }
-                        2 => {}
-                        _ => {
-                            bug(
-                                ACTION_RETURNED_PHASE_CODE_BEYOND_END_OF_SWITCH,
-                                b"ACTION_RETURNED_PHASE_CODE_BEYOND_END_OF_SWITCH\0" as *const u8
-                                    as *const ::core::ffi::c_char,
-                            );
-                        }
+                    WordType::NoWordType => bug(BugType::VocabularyTypeNOver1000NotBetween0And3),
+                }
+
+                match action(game, command) {
+                    PhaseCode::Terminate => command.state = CommandState::Executed,
+                    PhaseCode::Move => {
+                        playermove(game, NUL);
+                        command.state = CommandState::Executed;
                     }
+                    PhaseCode::Word2 => {
+                        // Get the second word for analysis.
+                        command.word[0] = std::mem::take(&mut command.word[1]);
+                        command.state = CommandState::Preprocessed;
+                    }
+                    PhaseCode::Unknown => {
+                        // Random intransitive verbs come here. Clear obj
+                        // just in case (see attack()).
+                        if let Some(first) = command.word[0].raw.get_mut(0..1) {
+                            first.make_ascii_uppercase();
+                        }
+                        sspeak(DO_WHAT, &command.word[0].raw);
+                        command.obj = NO_OBJECT;
+
+                        // Object cleared; we need to go back to the
+                        // preprocessing step.
+                        command.state = CommandState::Given;
+                    }
+                    PhaseCode::CheckHint => command.state = CommandState::Given,
+                    PhaseCode::DwarfWake => {
+                        // Oh dear, they've disturbed the dwarves.
+                        rspeak(game, DWARVES_AWAKEN);
+                        terminate(game, Termination::EndGame);
+                    }
+                    PhaseCode::ClearObj => clear_command(game, command),
+                    PhaseCode::Top => {}
                 }
             }
         }
     }
-    return true_0 != 0;
-}
-pub fn main() {
-    let mut args_strings: Vec<Vec<u8>> = ::std::env::args()
-        .map(|arg| {
-            ::std::ffi::CString::new(arg)
-                .expect("Failed to convert argument into CString.")
-                .into_bytes_with_nul()
-        })
-        .collect();
-    let mut args_ptrs: Vec<*mut ::core::ffi::c_char> = args_strings
-        .iter_mut()
-        .map(|arg| arg.as_mut_ptr() as *mut ::core::ffi::c_char)
-        .chain(::core::iter::once(::core::ptr::null_mut()))
-        .collect();
-    unsafe {
-        ::std::process::exit(main_0(
-            (args_ptrs.len() - 1) as ::core::ffi::c_int,
-            args_ptrs.as_mut_ptr() as *mut *mut ::core::ffi::c_char,
-        ) as i32)
-    }
+
+    // Command completely executed; we return true.
+    true
 }

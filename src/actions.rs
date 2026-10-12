@@ -4,6 +4,7 @@ use crate::src::misc::{drop as drop_0, randrange, set_seed};
 use crate::src::score::{score, terminate};
 use crate::src::advent::{ScoreBonus, Termination};
 use crate::src::saveresume::{resume, suspend};
+pub use crate::src::c_shims::{command_t, command_word_t};
 extern "C" {
     fn strtol(
         __nptr: *const ::core::ffi::c_char,
@@ -728,13 +729,6 @@ pub type verb_t = ::core::ffi::c_int;
 pub type obj_t = ::core::ffi::c_int;
 pub type loc_t = ::core::ffi::c_int;
 pub type turn_t = ::core::ffi::c_int;
-#[derive(Copy, Clone)]
-#[repr(C)]
-pub struct command_word_t {
-    pub raw: [::core::ffi::c_char; 1024],
-    pub id: vocab_t,
-    pub type_0: word_type_t,
-}
 pub type command_state_t = ::core::ffi::c_uint;
 pub const EXECUTED: command_state_t = 6;
 pub const PROCESSING: command_state_t = 5;
@@ -743,15 +737,6 @@ pub const GIVEN: command_state_t = 3;
 pub const TOKENIZED: command_state_t = 2;
 pub const RAW: command_state_t = 1;
 pub const EMPTY: command_state_t = 0;
-#[derive(Copy, Clone)]
-#[repr(C)]
-pub struct command_t {
-    pub part: speechpart,
-    pub word: [command_word_t; 2],
-    pub verb: verb_t,
-    pub obj: obj_t,
-    pub state: command_state_t,
-}
 pub const NULL: *mut ::core::ffi::c_void = ::core::ptr::null_mut::<::core::ffi::c_void>();
 pub const NULL_0: *mut ::core::ffi::c_void = ::core::ptr::null_mut::<::core::ffi::c_void>();
 #[inline]
@@ -1007,7 +992,7 @@ unsafe extern "C" fn attack(mut command: command_t) -> phase_codes_t {
             if game.dloc[i_0 as usize] == game.loc {
                 dwarves += 1;
                 game.dloc[i_0 as usize] = LOC_LONGWEST as ::core::ffi::c_int as loc_t;
-                game.dseen[i_0 as usize] = false_0;
+                game.dseen[i_0 as usize] = false;
             }
             i_0 += 1;
         }
@@ -2679,7 +2664,7 @@ unsafe extern "C" fn throw(mut command: command_t) -> phase_codes_t {
             return throw_support(DWARF_DODGES as ::core::ffi::c_int as vocab_t);
         } else {
             let mut i: ::core::ffi::c_int = atdwrf(game.loc);
-            game.dseen[i as usize] = false_0;
+            game.dseen[i as usize] = false;
             game.dloc[i as usize] = LOC_NOWHERE as ::core::ffi::c_int as loc_t;
             game.dkill += 1;
             return throw_support(if game.dkill == 1 as ::core::ffi::c_int {

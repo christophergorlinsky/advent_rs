@@ -174,7 +174,7 @@ pub enum WordType {
 }
 
 /// How far a command has got through parsing and execution.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum CommandState {
     Empty,
     Raw,
@@ -257,6 +257,34 @@ pub fn outside(loc: Loc) -> bool {
 /// True if `loc` is in the cave or the building at the start of the game.
 pub fn inside(loc: Loc) -> bool {
     !outside(loc) || loc == LOC_BUILDING
+}
+
+/// True if `loc` is in the Hall of Mists or deeper.
+pub fn indeep(loc: Loc) -> bool {
+    loc >= LOC_MISTHALL && !outside(loc)
+}
+
+/// True if `loc` moves the player on without asking for input: its first
+/// travel entry is unconditional.
+pub fn forced(loc: Loc) -> bool {
+    let key = TKEY[loc as usize];
+    LOCATIONS[loc as usize].description.big.is_some() && key != 0 && TRAVEL[key].terminates()
+}
+
+/// The liquid (if any) at `loc`.
+pub fn liqloc(loc: Loc) -> Obj {
+    if !cndbit(loc, COND_FLUID) {
+        NO_OBJECT
+    } else if cndbit(loc, COND_OILY) {
+        OIL
+    } else {
+        WATER
+    }
+}
+
+/// True if `obj` is a gemstone.
+pub fn gstone(obj: Obj) -> bool {
+    matches!(obj, EMERALD | RUBY | AMBER | SAPPH)
 }
 
 /// The complete state of a game in progress.
@@ -351,7 +379,7 @@ pub struct Game {
     /// Head of object linked list per location.
     pub atloc: [Obj; NLOCATIONS as usize + 1],
     /// True if dwarf has seen player.
-    pub dseen: [i32; NDWARVES + 1],
+    pub dseen: [bool; NDWARVES + 1],
     /// Location of dwarves, initially hard-wired in.
     pub dloc: [Loc; NDWARVES + 1],
     /// Prior location of each dwarf, initially garbage.
@@ -363,7 +391,7 @@ pub struct Game {
     /// Location of object.
     pub place: [Loc; NOBJECTS as usize + 1],
     /// hinted[i] is true iff hint i has been used.
-    pub hinted: [i32; NHINTS],
+    pub hinted: [bool; NHINTS],
     /// hintlc[i] is how long the player has been at a location with cond bit i.
     pub hintlc: [i32; NHINTS],
     /// Object state array.
@@ -419,7 +447,7 @@ impl Game {
             zzword: [0; TOKLEN + 1],
             abbrev: [0; NLOCATIONS as usize + 1],
             atloc: [0; NLOCATIONS as usize + 1],
-            dseen: [0; NDWARVES + 1],
+            dseen: [false; NDWARVES + 1],
             // The sixth dwarf is the pirate. He always starts at his chest's
             // eventual location inside the maze.
             dloc: [
@@ -435,11 +463,50 @@ impl Game {
             fixed: [0; NOBJECTS as usize + 1],
             link: [0; NOBJECTS as usize * 2 + 1],
             place: [0; NOBJECTS as usize + 1],
-            hinted: [0; NHINTS],
+            hinted: [false; NHINTS],
             hintlc: [0; NHINTS],
             prop: [0; NOBJECTS as usize + 1],
             settings: Settings::new(),
         }
+    }
+}
+
+impl Game {
+    /// True if the player is carrying `obj`.
+    pub fn toting(&self, obj: Obj) -> bool {
+        self.place[obj as usize] == CARRIED
+    }
+
+    /// True if `obj` (or either end of a two-placed object) is here.
+    pub fn at(&self, obj: Obj) -> bool {
+        self.place[obj as usize] == self.loc || self.fixed[obj as usize] == self.loc
+    }
+
+    /// True if `obj` is here or being carried.
+    pub fn here(&self, obj: Obj) -> bool {
+        self.at(obj) || self.toting(obj)
+    }
+
+    /// The liquid in the bottle, if any.
+    pub fn liquid(&self) -> Obj {
+        match self.prop[BOTTLE as usize] {
+            WATER_BOTTLE => WATER,
+            OIL_BOTTLE => OIL,
+            _ => NO_OBJECT,
+        }
+    }
+
+    /// True if the player's location is dark.
+    pub fn dark(&self) -> bool {
+        !cndbit(self.loc, COND_LIT)
+            && (self.prop[LAMP as usize] == LAMP_DARK || !self.here(LAMP))
+    }
+
+    /// The state of `obj` mapped to a negative range, where the object
+    /// cannot be picked up but the value can be recovered later. Avoids
+    /// colliding with -1, which has its own meaning.
+    pub fn stashed(&self, obj: Obj) -> i32 {
+        -1 - self.prop[obj as usize]
     }
 }
 
