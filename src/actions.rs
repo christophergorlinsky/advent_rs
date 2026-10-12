@@ -1,3 +1,6 @@
+pub use crate::src::advent::Game as game_t;
+use crate::src::globals::{game};
+use crate::src::misc::{drop as drop_0, randrange, set_seed};
 extern "C" {
     fn strtol(
         __nptr: *const ::core::ffi::c_char,
@@ -9,7 +12,6 @@ extern "C" {
     static mut arbitrary_messages: [*const ::core::ffi::c_char; 0];
     static mut conditions: [::core::ffi::c_long; 0];
     static actions: [action_t; 0];
-    static mut game: game_t;
     fn speak(_: *const ::core::ffi::c_char, ...);
     fn sspeak(msg: ::core::ffi::c_int, ...);
     fn pspeak(_: vocab_t, _: speaktype, _: bool, _: ::core::ffi::c_int, ...);
@@ -24,12 +26,8 @@ extern "C" {
     #[link_name = "move"]
     fn move_0(_: obj_t, _: loc_t);
     fn carry(_: obj_t, _: loc_t);
-    #[link_name = "drop"]
-    fn drop_0(_: obj_t, _: loc_t);
     fn atdwrf(_: loc_t) -> ::core::ffi::c_int;
     fn tstbit(_: ::core::ffi::c_int, _: ::core::ffi::c_int) -> bool;
-    fn set_seed(_: int32_t);
-    fn randrange(_: int32_t) -> int32_t;
     fn score(_: termination) -> ::core::ffi::c_int;
     fn terminate(_: termination) -> !;
     fn suspend() -> ::core::ffi::c_int;
@@ -733,60 +731,6 @@ pub type loc_t = ::core::ffi::c_int;
 pub type turn_t = ::core::ffi::c_int;
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct game_t {
-    pub lcg_x: int32_t,
-    pub abbnum: ::core::ffi::c_int,
-    pub bonus: score_t,
-    pub chloc: loc_t,
-    pub chloc2: loc_t,
-    pub clock1: turn_t,
-    pub clock2: turn_t,
-    pub clshnt: bool,
-    pub closed: bool,
-    pub closng: bool,
-    pub lmwarn: bool,
-    pub novice: bool,
-    pub panic: bool,
-    pub wzdark: bool,
-    pub blooded: bool,
-    pub conds: ::core::ffi::c_int,
-    pub detail: ::core::ffi::c_int,
-    pub dflag: ::core::ffi::c_int,
-    pub dkill: ::core::ffi::c_int,
-    pub dtotal: ::core::ffi::c_int,
-    pub foobar: ::core::ffi::c_int,
-    pub holdng: ::core::ffi::c_int,
-    pub igo: ::core::ffi::c_int,
-    pub iwest: ::core::ffi::c_int,
-    pub knfloc: ::core::ffi::c_int,
-    pub limit: turn_t,
-    pub loc: loc_t,
-    pub newloc: loc_t,
-    pub numdie: turn_t,
-    pub oldloc: loc_t,
-    pub oldlc2: loc_t,
-    pub oldobj: obj_t,
-    pub saved: ::core::ffi::c_int,
-    pub tally: ::core::ffi::c_int,
-    pub thresh: ::core::ffi::c_int,
-    pub trndex: turn_t,
-    pub trnluz: turn_t,
-    pub turns: turn_t,
-    pub zzword: [::core::ffi::c_char; 6],
-    pub abbrev: [::core::ffi::c_int; 185],
-    pub atloc: [::core::ffi::c_int; 185],
-    pub dseen: [::core::ffi::c_int; 7],
-    pub dloc: [loc_t; 7],
-    pub odloc: [loc_t; 7],
-    pub fixed: [loc_t; 70],
-    pub link: [obj_t; 139],
-    pub place: [loc_t; 70],
-    pub hinted: [::core::ffi::c_int; 10],
-    pub hintlc: [::core::ffi::c_int; 10],
-    pub prop: [::core::ffi::c_int; 70],
-}
-#[derive(Copy, Clone)]
-#[repr(C)]
 pub struct command_word_t {
     pub raw: [::core::ffi::c_char; 1024],
     pub id: vocab_t,
@@ -1026,7 +970,7 @@ unsafe extern "C" fn attack(mut command: command_t) -> phase_codes_t {
             RUG as ::core::ffi::c_int as obj_t,
             LOC_SECRET5 as ::core::ffi::c_int as loc_t,
         );
-        drop_0(
+        drop_0(&mut game, 
             BLOOD as ::core::ffi::c_int as obj_t,
             LOC_SECRET5 as ::core::ffi::c_int as loc_t,
         );
@@ -1218,7 +1162,7 @@ unsafe extern "C" fn vbreak(mut verb: verb_t, mut obj: obj_t) -> phase_codes_t {
         58 => {
             if game.prop[VASE as ::core::ffi::c_int as usize] == VASE_WHOLE {
                 if game.place[VASE as ::core::ffi::c_int as usize] == CARRIED {
-                    drop_0(VASE as ::core::ffi::c_int as obj_t, game.loc);
+                    drop_0(&mut game, VASE as ::core::ffi::c_int as obj_t, game.loc);
                 }
                 state_change(VASE as ::core::ffi::c_int as obj_t, VASE_BROKEN);
                 game.fixed[VASE as ::core::ffi::c_int as usize] = IS_FIXED as loc_t;
@@ -1457,7 +1401,7 @@ unsafe extern "C" fn chain(mut verb: verb_t) -> ::core::ffi::c_int {
     }
     game.prop[CHAIN as ::core::ffi::c_int as usize] = CHAIN_FIXED;
     if game.place[CHAIN as ::core::ffi::c_int as usize] == CARRIED {
-        drop_0(CHAIN as ::core::ffi::c_int as obj_t, game.loc);
+        drop_0(&mut game, CHAIN as ::core::ffi::c_int as obj_t, game.loc);
     }
     game.fixed[CHAIN as ::core::ffi::c_int as usize] = IS_FIXED as loc_t;
     rspeak(CHAIN_LOCKED as ::core::ffi::c_int as vocab_t);
@@ -1518,7 +1462,7 @@ unsafe extern "C" fn discard(mut verb: verb_t, mut obj: obj_t) -> phase_codes_t 
                 move_0(RUG as ::core::ffi::c_int as obj_t + NOBJECTS, k as loc_t);
             }
         }
-        drop_0(obj, game.loc);
+        drop_0(&mut game, obj, game.loc);
         return GO_CLEAROBJ;
     }
     if obj == COINS as ::core::ffi::c_int
@@ -1530,7 +1474,7 @@ unsafe extern "C" fn discard(mut verb: verb_t, mut obj: obj_t) -> phase_codes_t 
             COINS as ::core::ffi::c_int as obj_t,
             LOC_NOWHERE as ::core::ffi::c_int as loc_t,
         );
-        drop_0(BATTERY as ::core::ffi::c_int as obj_t, game.loc);
+        drop_0(&mut game, BATTERY as ::core::ffi::c_int as obj_t, game.loc);
         pspeak(
             BATTERY as ::core::ffi::c_int as vocab_t,
             look,
@@ -1591,7 +1535,7 @@ unsafe extern "C" fn discard(mut verb: verb_t, mut obj: obj_t) -> phase_codes_t 
                 .fixd as loc_t,
         );
         juggle(CHASM as ::core::ffi::c_int as obj_t);
-        drop_0(obj, game.loc);
+        drop_0(&mut game, obj, game.loc);
         return GO_CLEAROBJ;
     }
     if obj == VASE as ::core::ffi::c_int {
@@ -1613,14 +1557,14 @@ unsafe extern "C" fn discard(mut verb: verb_t, mut obj: obj_t) -> phase_codes_t 
             if game.prop[VASE as ::core::ffi::c_int as usize] != VASE_WHOLE {
                 game.fixed[VASE as ::core::ffi::c_int as usize] = IS_FIXED as loc_t;
             }
-            drop_0(obj, game.loc);
+            drop_0(&mut game, obj, game.loc);
             return GO_CLEAROBJ;
         }
     }
     if obj == CAGE as ::core::ffi::c_int
         && game.prop[BIRD as ::core::ffi::c_int as usize] == BIRD_CAGED
     {
-        drop_0(BIRD as ::core::ffi::c_int as obj_t, game.loc);
+        drop_0(&mut game, BIRD as ::core::ffi::c_int as obj_t, game.loc);
     }
     if obj == BIRD as ::core::ffi::c_int {
         if (game.place[DRAGON as ::core::ffi::c_int as usize] == game.loc
@@ -1661,11 +1605,11 @@ unsafe extern "C" fn discard(mut verb: verb_t, mut obj: obj_t) -> phase_codes_t 
         } else {
             BIRD_UNCAGED
         };
-        drop_0(obj, game.loc);
+        drop_0(&mut game, obj, game.loc);
         return GO_CLEAROBJ;
     }
     rspeak(OK_MAN as ::core::ffi::c_int as vocab_t);
-    drop_0(obj, game.loc);
+    drop_0(&mut game, obj, game.loc);
     return GO_CLEAROBJ;
 }
 unsafe extern "C" fn drink(mut verb: verb_t, mut obj: obj_t) -> phase_codes_t {
@@ -1949,7 +1893,7 @@ unsafe extern "C" fn fill(mut verb: verb_t, mut obj: obj_t) -> phase_codes_t {
         rspeak(SHATTER_VASE as ::core::ffi::c_int as vocab_t);
         game.prop[VASE as ::core::ffi::c_int as usize] = VASE_BROKEN;
         game.fixed[VASE as ::core::ffi::c_int as usize] = IS_FIXED as loc_t;
-        drop_0(VASE as ::core::ffi::c_int as obj_t, game.loc);
+        drop_0(&mut game, VASE as ::core::ffi::c_int as obj_t, game.loc);
         return GO_CLEAROBJ;
     }
     if obj == URN as ::core::ffi::c_int {
@@ -2378,8 +2322,8 @@ unsafe extern "C" fn lock(mut verb: verb_t, mut obj: obj_t) -> phase_codes_t {
                     CLAM as ::core::ffi::c_int as obj_t,
                     LOC_NOWHERE as ::core::ffi::c_int as loc_t,
                 );
-                drop_0(OYSTER as ::core::ffi::c_int as obj_t, game.loc);
-                drop_0(
+                drop_0(&mut game, OYSTER as ::core::ffi::c_int as obj_t, game.loc);
+                drop_0(&mut game, 
                     PEARL as ::core::ffi::c_int as obj_t,
                     LOC_CULDESAC as ::core::ffi::c_int as loc_t,
                 );
@@ -2608,10 +2552,10 @@ unsafe extern "C" fn rub(mut verb: verb_t, mut obj: obj_t) -> phase_codes_t {
             URN as ::core::ffi::c_int as obj_t,
             LOC_NOWHERE as ::core::ffi::c_int as loc_t,
         );
-        drop_0(AMBER as ::core::ffi::c_int as obj_t, game.loc);
+        drop_0(&mut game, AMBER as ::core::ffi::c_int as obj_t, game.loc);
         game.prop[AMBER as ::core::ffi::c_int as usize] = AMBER_IN_ROCK;
         game.tally -= 1;
-        drop_0(CAVITY as ::core::ffi::c_int as obj_t, game.loc);
+        drop_0(&mut game, CAVITY as ::core::ffi::c_int as obj_t, game.loc);
         rspeak(URN_GENIES as ::core::ffi::c_int as vocab_t);
     } else if obj != LAMP as ::core::ffi::c_int {
         rspeak(PECULIAR_NOTHING as ::core::ffi::c_int as vocab_t);
@@ -2656,7 +2600,7 @@ unsafe extern "C" fn say(mut command: command_t) -> phase_codes_t {
 }
 unsafe extern "C" fn throw_support(mut spk: vocab_t) -> phase_codes_t {
     rspeak(spk);
-    drop_0(AXE as ::core::ffi::c_int as obj_t, game.loc);
+    drop_0(&mut game, AXE as ::core::ffi::c_int as obj_t, game.loc);
     return GO_MOVE;
 }
 unsafe extern "C" fn throw(mut command: command_t) -> phase_codes_t {
@@ -2670,18 +2614,18 @@ unsafe extern "C" fn throw(mut command: command_t) -> phase_codes_t {
         && (game.place[TROLL as ::core::ffi::c_int as usize] == game.loc
             || game.fixed[TROLL as ::core::ffi::c_int as usize] == game.loc)
     {
-        drop_0(command.obj, LOC_NOWHERE as ::core::ffi::c_int as loc_t);
+        drop_0(&mut game, command.obj, LOC_NOWHERE as ::core::ffi::c_int as loc_t);
         move_0(
             TROLL as ::core::ffi::c_int as obj_t,
             LOC_NOWHERE as ::core::ffi::c_int as loc_t,
         );
         move_0(TROLL as ::core::ffi::c_int as obj_t + NOBJECTS, IS_FREE);
-        drop_0(
+        drop_0(&mut game, 
             TROLL2 as ::core::ffi::c_int as obj_t,
             (*(&raw const objects as *const object_t).offset(TROLL as ::core::ffi::c_int as isize))
                 .plac as loc_t,
         );
-        drop_0(
+        drop_0(&mut game, 
             TROLL2 as ::core::ffi::c_int as obj_t + NOBJECTS,
             (*(&raw const objects as *const object_t).offset(TROLL as ::core::ffi::c_int as isize))
                 .fixd as loc_t,
@@ -2723,7 +2667,7 @@ unsafe extern "C" fn throw(mut command: command_t) -> phase_codes_t {
                 || game.place[BEAR as ::core::ffi::c_int as usize] == CARRIED)
                 && game.prop[BEAR as ::core::ffi::c_int as usize] == UNTAMED_BEAR
             {
-                drop_0(AXE as ::core::ffi::c_int as obj_t, game.loc);
+                drop_0(&mut game, AXE as ::core::ffi::c_int as obj_t, game.loc);
                 game.fixed[AXE as ::core::ffi::c_int as usize] = IS_FIXED as loc_t;
                 juggle(BEAR as ::core::ffi::c_int as obj_t);
                 state_change(AXE as ::core::ffi::c_int as obj_t, AXE_LOST);
@@ -2732,7 +2676,7 @@ unsafe extern "C" fn throw(mut command: command_t) -> phase_codes_t {
             command.obj = INTRANSITIVE as obj_t;
             return attack(command);
         }
-        if randrange(NDWARVES as int32_t + 1 as int32_t) < game.dflag as int32_t {
+        if randrange(&mut game, NDWARVES as int32_t + 1 as int32_t) < game.dflag as int32_t {
             return throw_support(DWARF_DODGES as ::core::ffi::c_int as vocab_t);
         } else {
             let mut i: ::core::ffi::c_int = atdwrf(game.loc);
@@ -2766,7 +2710,7 @@ unsafe extern "C" fn seed(mut verb: verb_t, mut arg: *const ::core::ffi::c_char)
         (*(&raw const actions as *const action_t).offset(verb as isize)).message,
         seed_0,
     );
-    set_seed(seed_0);
+    set_seed(&mut game, seed_0);
     game.turns -= 1;
     return GO_TOP;
 }
@@ -2805,7 +2749,7 @@ unsafe extern "C" fn wave(mut verb: verb_t, mut obj: obj_t) -> phase_codes_t {
         && game.loc == game.place[STEPS as ::core::ffi::c_int as usize]
         && game.prop[JADE as ::core::ffi::c_int as usize] == STATE_NOTFOUND
     {
-        drop_0(JADE as ::core::ffi::c_int as obj_t, game.loc);
+        drop_0(&mut game, JADE as ::core::ffi::c_int as obj_t, game.loc);
         game.prop[JADE as ::core::ffi::c_int as usize] = STATE_FOUND;
         game.tally -= 1;
         rspeak(NECKLACE_FLY as ::core::ffi::c_int as vocab_t);

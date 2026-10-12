@@ -1,9 +1,10 @@
+pub use crate::src::advent::Game as game_t;
+use crate::src::globals::{game};
 extern "C" {
     fn exit(__status: ::core::ffi::c_int) -> !;
     static objects: [object_t; 0];
     static classes: [class_t; 0];
     static hints: [hint_t; 0];
-    static mut game: game_t;
     fn speak(_: *const ::core::ffi::c_char, ...);
     fn rspeak(_: vocab_t, ...);
 }
@@ -524,60 +525,6 @@ pub type vocab_t = ::core::ffi::c_int;
 pub type obj_t = ::core::ffi::c_int;
 pub type loc_t = ::core::ffi::c_int;
 pub type turn_t = ::core::ffi::c_int;
-#[derive(Copy, Clone)]
-#[repr(C)]
-pub struct game_t {
-    pub lcg_x: int32_t,
-    pub abbnum: ::core::ffi::c_int,
-    pub bonus: score_t,
-    pub chloc: loc_t,
-    pub chloc2: loc_t,
-    pub clock1: turn_t,
-    pub clock2: turn_t,
-    pub clshnt: bool,
-    pub closed: bool,
-    pub closng: bool,
-    pub lmwarn: bool,
-    pub novice: bool,
-    pub panic: bool,
-    pub wzdark: bool,
-    pub blooded: bool,
-    pub conds: ::core::ffi::c_int,
-    pub detail: ::core::ffi::c_int,
-    pub dflag: ::core::ffi::c_int,
-    pub dkill: ::core::ffi::c_int,
-    pub dtotal: ::core::ffi::c_int,
-    pub foobar: ::core::ffi::c_int,
-    pub holdng: ::core::ffi::c_int,
-    pub igo: ::core::ffi::c_int,
-    pub iwest: ::core::ffi::c_int,
-    pub knfloc: ::core::ffi::c_int,
-    pub limit: turn_t,
-    pub loc: loc_t,
-    pub newloc: loc_t,
-    pub numdie: turn_t,
-    pub oldloc: loc_t,
-    pub oldlc2: loc_t,
-    pub oldobj: obj_t,
-    pub saved: ::core::ffi::c_int,
-    pub tally: ::core::ffi::c_int,
-    pub thresh: ::core::ffi::c_int,
-    pub trndex: turn_t,
-    pub trnluz: turn_t,
-    pub turns: turn_t,
-    pub zzword: [::core::ffi::c_char; 6],
-    pub abbrev: [::core::ffi::c_int; 185],
-    pub atloc: [::core::ffi::c_int; 185],
-    pub dseen: [::core::ffi::c_int; 7],
-    pub dloc: [loc_t; 7],
-    pub odloc: [loc_t; 7],
-    pub fixed: [loc_t; 70],
-    pub link: [obj_t; 139],
-    pub place: [loc_t; 70],
-    pub hinted: [::core::ffi::c_int; 10],
-    pub hintlc: [::core::ffi::c_int; 10],
-    pub prop: [::core::ffi::c_int; 70],
-}
 pub const EXIT_SUCCESS: ::core::ffi::c_int = 0 as ::core::ffi::c_int;
 pub const NOBJECTS: ::core::ffi::c_int = 69 as ::core::ffi::c_int;
 pub const NHINTS: ::core::ffi::c_int = 10 as ::core::ffi::c_int;

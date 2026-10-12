@@ -1,4 +1,7 @@
 use ::c2rust_bitfields;
+pub use crate::src::advent::Game as game_t;
+pub use crate::src::advent::Settings as settings_t;
+use crate::src::globals::{game, settings};
 extern "C" {
     pub type _IO_wide_data;
     pub type _IO_codecvt;
@@ -91,8 +94,6 @@ extern "C" {
     static motions: [motion_t; 0];
     static actions: [action_t; 0];
     static mut ignore: *const ::core::ffi::c_char;
-    static mut game: game_t;
-    static mut settings: settings_t;
 }
 pub type __builtin_va_list = [__va_list_tag; 1];
 #[derive(Copy, Clone)]
@@ -761,67 +762,6 @@ pub type loc_t = ::core::ffi::c_int;
 pub type turn_t = ::core::ffi::c_int;
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct game_t {
-    pub lcg_x: int32_t,
-    pub abbnum: ::core::ffi::c_int,
-    pub bonus: score_t,
-    pub chloc: loc_t,
-    pub chloc2: loc_t,
-    pub clock1: turn_t,
-    pub clock2: turn_t,
-    pub clshnt: bool,
-    pub closed: bool,
-    pub closng: bool,
-    pub lmwarn: bool,
-    pub novice: bool,
-    pub panic: bool,
-    pub wzdark: bool,
-    pub blooded: bool,
-    pub conds: ::core::ffi::c_int,
-    pub detail: ::core::ffi::c_int,
-    pub dflag: ::core::ffi::c_int,
-    pub dkill: ::core::ffi::c_int,
-    pub dtotal: ::core::ffi::c_int,
-    pub foobar: ::core::ffi::c_int,
-    pub holdng: ::core::ffi::c_int,
-    pub igo: ::core::ffi::c_int,
-    pub iwest: ::core::ffi::c_int,
-    pub knfloc: ::core::ffi::c_int,
-    pub limit: turn_t,
-    pub loc: loc_t,
-    pub newloc: loc_t,
-    pub numdie: turn_t,
-    pub oldloc: loc_t,
-    pub oldlc2: loc_t,
-    pub oldobj: obj_t,
-    pub saved: ::core::ffi::c_int,
-    pub tally: ::core::ffi::c_int,
-    pub thresh: ::core::ffi::c_int,
-    pub trndex: turn_t,
-    pub trnluz: turn_t,
-    pub turns: turn_t,
-    pub zzword: [::core::ffi::c_char; 6],
-    pub abbrev: [::core::ffi::c_int; 185],
-    pub atloc: [::core::ffi::c_int; 185],
-    pub dseen: [::core::ffi::c_int; 7],
-    pub dloc: [loc_t; 7],
-    pub odloc: [loc_t; 7],
-    pub fixed: [loc_t; 70],
-    pub link: [obj_t; 139],
-    pub place: [loc_t; 70],
-    pub hinted: [::core::ffi::c_int; 10],
-    pub hintlc: [::core::ffi::c_int; 10],
-    pub prop: [::core::ffi::c_int; 70],
-}
-#[derive(Copy, Clone)]
-#[repr(C)]
-pub struct settings_t {
-    pub logfp: *mut FILE,
-    pub oldstyle: bool,
-    pub prompt: bool,
-}
-#[derive(Copy, Clone)]
-#[repr(C)]
 pub struct command_word_t {
     pub raw: [::core::ffi::c_char; 1024],
     pub id: vocab_t,
@@ -1162,12 +1102,10 @@ unsafe extern "C" fn get_input() -> *mut ::core::ffi::c_char {
             input,
         );
     }
-    if !settings.logfp.is_null() {
-        echo_input(
-            settings.logfp,
-            b"\0" as *const u8 as *const ::core::ffi::c_char,
-            input,
-        );
+    if let Some(logfp) = settings.logfp.as_mut() {
+        use std::io::Write;
+        let line = ::std::ffi::CStr::from_ptr(input).to_string_lossy();
+        let _ = writeln!(logfp, "{}", line);
     }
     return input;
 }
@@ -1705,7 +1643,7 @@ pub unsafe extern "C" fn move_0(mut object: obj_t, mut where_0: loc_t) {
     if from != LOC_NOWHERE as ::core::ffi::c_int && from != CARRIED {
         carry(object, from);
     }
-    drop_0(object, where_0);
+    drop(&mut game, object, where_0);
 }
 #[no_mangle]
 pub unsafe extern "C" fn put(
@@ -1738,24 +1676,6 @@ pub unsafe extern "C" fn carry(mut object: obj_t, mut where_0: loc_t) {
     }
     game.link[temp as usize] = game.link[object as usize];
 }
-#[export_name = "drop"]
-pub unsafe extern "C" fn drop_0(mut object: obj_t, mut where_0: loc_t) {
-    if object > NOBJECTS {
-        game.fixed[(object as ::core::ffi::c_int - NOBJECTS) as usize] = where_0;
-    } else {
-        if game.place[object as usize] == CARRIED {
-            if object != BIRD as ::core::ffi::c_int {
-                game.holdng -= 1;
-            }
-        }
-        game.place[object as usize] = where_0;
-    }
-    if where_0 == LOC_NOWHERE as ::core::ffi::c_int || where_0 == CARRIED {
-        return;
-    }
-    game.link[object as usize] = game.atloc[where_0 as usize] as obj_t;
-    game.atloc[where_0 as usize] = object as ::core::ffi::c_int;
-}
 #[no_mangle]
 pub unsafe extern "C" fn atdwrf(mut where_0: loc_t) -> ::core::ffi::c_int {
     let mut at: ::core::ffi::c_int = 0;
@@ -1785,29 +1705,6 @@ pub unsafe extern "C" fn tstbit(mut mask: ::core::ffi::c_int, mut bit: ::core::f
     return mask & (1 as ::core::ffi::c_int) << bit != 0 as ::core::ffi::c_int;
 }
 #[no_mangle]
-pub unsafe extern "C" fn set_seed(mut seedval: int32_t) {
-    game.lcg_x = (seedval as ::core::ffi::c_long % LCG_M) as int32_t;
-    if game.lcg_x < 0 as int32_t {
-        game.lcg_x = (LCG_M + game.lcg_x as ::core::ffi::c_long) as int32_t;
-    }
-    let mut i: ::core::ffi::c_int = 0 as ::core::ffi::c_int;
-    while i < 5 as ::core::ffi::c_int {
-        game.zzword[i as usize] = ('A' as i32 + randrange(26 as int32_t)) as ::core::ffi::c_char;
-        i += 1;
-    }
-    game.zzword[1 as ::core::ffi::c_int as usize] = '\'' as i32 as ::core::ffi::c_char;
-    game.zzword[5 as ::core::ffi::c_int as usize] = '\0' as i32 as ::core::ffi::c_char;
-}
-unsafe extern "C" fn get_next_lcg_value() -> int32_t {
-    let mut old_x: int32_t = game.lcg_x;
-    game.lcg_x = ((LCG_A * game.lcg_x as ::core::ffi::c_long + LCG_C) % LCG_M) as int32_t;
-    return old_x;
-}
-#[no_mangle]
-pub unsafe extern "C" fn randrange(mut range: int32_t) -> int32_t {
-    return ((range * get_next_lcg_value()) as ::core::ffi::c_long / LCG_M) as int32_t;
-}
-#[no_mangle]
 pub unsafe extern "C" fn bug(mut num: bugtype, mut error_string: *const ::core::ffi::c_char) -> ! {
     fprintf(
         stderr,
@@ -1824,3 +1721,60 @@ pub unsafe extern "C" fn state_change(mut obj: obj_t, mut state: ::core::ffi::c_
 }
 pub const VERSION: [::core::ffi::c_char; 4] =
     unsafe { ::core::mem::transmute::<[u8; 4], [::core::ffi::c_char; 4]>(*b"1.9\0") };
+
+/// TRANSITIONAL: the parts of this module already converted to safe Rust.
+/// They live in their own module so the `game` static imported above is not
+/// in scope here.
+mod converted {
+    use crate::src::advent::*;
+    use crate::src::dungeon_bridge::*;
+
+    /// Place an object at a given location, prefixing it onto the game.atloc
+    /// list. Decrement game.holdng if the object was being toted.
+    pub fn drop(game: &mut Game, object: Obj, where_: Loc) {
+        if object > NOBJECTS {
+            game.fixed[(object - NOBJECTS) as usize] = where_;
+        } else {
+            // The bird has to be weightless. This ugly hack (and the
+            // corresponding code in carry) brought to you by the fact that when
+            // the bird is caged, we need to be able to either 'take bird' or
+            // 'take cage' and have the right thing happen.
+            if game.place[object as usize] == CARRIED && object != BIRD {
+                game.holdng -= 1;
+            }
+            game.place[object as usize] = where_;
+        }
+        if where_ == LOC_NOWHERE || where_ == CARRIED {
+            return;
+        }
+        game.link[object as usize] = game.atloc[where_ as usize];
+        game.atloc[where_ as usize] = object;
+    }
+
+    /// Set the LCG seed, then generate the Z'ZZZ word from it.
+    pub fn set_seed(game: &mut Game, seedval: i32) {
+        game.lcg_x = (i64::from(seedval) % LCG_M) as i32;
+        if game.lcg_x < 0 {
+            game.lcg_x += LCG_M as i32;
+        }
+        for i in 0..TOKLEN {
+            game.zzword[i] = (b'A' + randrange(game, 26) as u8) as std::ffi::c_char;
+        }
+        // Force the second character to an apostrophe.
+        game.zzword[1] = b'\'' as std::ffi::c_char;
+        game.zzword[TOKLEN] = 0;
+    }
+
+    /// Return the LCG's current value, and then iterate it.
+    fn get_next_lcg_value(game: &mut Game) -> i32 {
+        let old_x = game.lcg_x;
+        game.lcg_x = ((LCG_A * i64::from(game.lcg_x) + LCG_C) % LCG_M) as i32;
+        old_x
+    }
+
+    /// Return a random integer from [0, range).
+    pub fn randrange(game: &mut Game, range: i32) -> i32 {
+        (i64::from(range) * i64::from(get_next_lcg_value(game)) / LCG_M) as i32
+    }
+}
+pub use converted::{drop, randrange, set_seed};

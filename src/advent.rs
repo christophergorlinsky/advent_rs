@@ -1,0 +1,272 @@
+//! Game state and definitions shared by every module (the Rust counterpart of
+//! `advent.h`).
+
+use std::fs::File;
+
+use super::dungeon_bridge::*;
+
+// LCG PRNG parameters tested against Knuth vol. 2. by the original authors.
+pub const LCG_A: i64 = 1093;
+pub const LCG_C: i64 = 221587;
+pub const LCG_M: i64 = 1048576;
+
+pub const LINESIZE: usize = 1024;
+/// Number of significant characters in a token.
+pub const TOKLEN: usize = 5;
+/// Number of dwarves.
+pub const NDWARVES: usize = 6;
+/// The pirate is the last dwarf.
+pub const PIRATE: usize = NDWARVES;
+/// Alternate dwarf location.
+pub const DALTLC: Loc = LOC_NUGGET;
+/// Inventory limit (number of objects).
+pub const INVLIMIT: i32 = 7;
+/// Illegal object number.
+pub const INTRANSITIVE: Obj = -1;
+/// Base limit of turns.
+pub const GAMELIMIT: Turn = 330;
+/// Limit of turns for novice.
+pub const NOVICELIMIT: Turn = 1000;
+/// Late game starts at game.limit minus this.
+pub const WARNTIME: Turn = 30;
+/// Turns from first warning till blinding flash.
+pub const FLASHTIME: Turn = 50;
+/// Time left after closing.
+pub const PANICTIME: Turn = 15;
+/// Turn limit increment from batteries.
+pub const BATTERYLIFE: Turn = 2500;
+/// "Word not found" flag value for the vocab lookup functions.
+pub const WORD_NOT_FOUND: Vocab = -1;
+/// "Word empty" flag value for the vocab lookup functions.
+pub const WORD_EMPTY: Vocab = 0;
+/// Location of an object the player is toting.
+pub const CARRIED: Loc = -1;
+
+// Special object-state values; integers > 0 are object-specific.
+/// "Not found" state of treasures.
+pub const STATE_NOTFOUND: i32 = -1;
+/// After discovered, before messed with.
+pub const STATE_FOUND: i32 = 0;
+/// State value common to all gemstones.
+pub const STATE_IN_CAVITY: i32 = 1;
+
+// Special fixed object-state values; integers > 0 are locations.
+pub const IS_FIXED: Loc = -1;
+pub const IS_FREE: Loc = 0;
+
+/// Turn counter or threshold.
+pub type Turn = i32;
+
+/// The complete state of a game in progress.
+///
+/// TRANSITIONAL: the layout still matches the C `struct game_t` because
+/// modules that have not been converted yet use it through the
+/// `globals::game` static.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Game {
+    pub lcg_x: i32,
+    /// How often to print long descriptions.
+    pub abbnum: i32,
+    /// What kind of finishing bonus we are getting.
+    pub bonus: u32,
+    /// Pirate chest location.
+    pub chloc: Loc,
+    /// Pirate chest alternate location.
+    pub chloc2: Loc,
+    /// Turns from finding last treasure to close.
+    pub clock1: Turn,
+    /// Turns from warning till blinding flash.
+    pub clock2: Turn,
+    /// Has player read the clue in the endgame?
+    pub clshnt: bool,
+    /// Whether we're all the way closed.
+    pub closed: bool,
+    /// Whether it's closing time yet.
+    pub closng: bool,
+    /// Has player been warned about lamp going dim?
+    pub lmwarn: bool,
+    /// Asked for instructions at start-up?
+    pub novice: bool,
+    /// Has player found out they're trapped?
+    pub panic: bool,
+    /// Whether the location being left was dark.
+    pub wzdark: bool,
+    /// Has player drunk of dragon's blood?
+    pub blooded: bool,
+    /// Minimum value for conditions[loc] if loc has any hints.
+    pub conds: i32,
+    /// Level of detail in descriptions.
+    pub detail: i32,
+    /// Level of activation of dwarves:
+    /// 0 no dwarf stuff yet (wait until reaches Hall Of Mists);
+    /// 1 reached Hall Of Mists, but hasn't met first dwarf;
+    /// 2 met first dwarf, others start moving, no knives thrown yet;
+    /// 3 a knife has been thrown (first set always misses);
+    /// 3+ dwarves are mad (increases their accuracy).
+    pub dflag: i32,
+    /// Dwarves killed.
+    pub dkill: i32,
+    /// Total dwarves (including pirate) in loc.
+    pub dtotal: i32,
+    /// Progress in saying "FEE FIE FOE FOO".
+    pub foobar: i32,
+    /// Number of objects being carried.
+    pub holdng: i32,
+    /// Uses of "go" instead of a direction.
+    pub igo: i32,
+    /// Times "west" was said instead of "w".
+    pub iwest: i32,
+    /// Knife location; 0 if none, -1 after caveat.
+    pub knfloc: i32,
+    /// Lifetime of lamp.
+    pub limit: Turn,
+    /// Where player is now.
+    pub loc: Loc,
+    /// Where player is going.
+    pub newloc: Loc,
+    /// Number of times killed so far.
+    pub numdie: Turn,
+    /// Where player was.
+    pub oldloc: Loc,
+    /// Where player was two moves ago.
+    pub oldlc2: Loc,
+    /// Last object player handled.
+    pub oldobj: Obj,
+    /// Point penalty for saves.
+    pub saved: i32,
+    /// Count of treasures gained.
+    pub tally: i32,
+    /// Current threshold for endgame scoring tier.
+    pub thresh: i32,
+    /// Not used; kept for save-file compatibility.
+    pub trndex: Turn,
+    /// Points lost so far due to turns used.
+    pub trnluz: Turn,
+    /// Counts commands given (ignores yes/no).
+    pub turns: Turn,
+    /// Randomly generated magic word from bird.
+    pub zzword: [std::ffi::c_char; TOKLEN + 1],
+    /// Has location been seen?
+    pub abbrev: [i32; NLOCATIONS as usize + 1],
+    /// Head of object linked list per location.
+    pub atloc: [Obj; NLOCATIONS as usize + 1],
+    /// True if dwarf has seen player.
+    pub dseen: [i32; NDWARVES + 1],
+    /// Location of dwarves, initially hard-wired in.
+    pub dloc: [Loc; NDWARVES + 1],
+    /// Prior location of each dwarf, initially garbage.
+    pub odloc: [Loc; NDWARVES + 1],
+    /// Fixed location of object (if not IS_FREE).
+    pub fixed: [Loc; NOBJECTS as usize + 1],
+    /// Object-list links.
+    pub link: [Obj; NOBJECTS as usize * 2 + 1],
+    /// Location of object.
+    pub place: [Loc; NOBJECTS as usize + 1],
+    /// hinted[i] is true iff hint i has been used.
+    pub hinted: [i32; NHINTS],
+    /// hintlc[i] is how long the player has been at a location with cond bit i.
+    pub hintlc: [i32; NHINTS],
+    /// Object state array.
+    pub prop: [i32; NOBJECTS as usize + 1],
+}
+
+impl Game {
+    /// The state of a game that has not been initialised yet.
+    pub const fn new() -> Self {
+        Game {
+            lcg_x: 0,
+            abbnum: 5,
+            bonus: 0,
+            // The pirate's chest is at chloc; chloc2 is the dead end in the
+            // other maze.
+            chloc: LOC_DEADEND12,
+            chloc2: LOC_DEADEND13,
+            clock1: WARNTIME,
+            clock2: FLASHTIME,
+            clshnt: false,
+            closed: false,
+            closng: false,
+            lmwarn: false,
+            novice: false,
+            panic: false,
+            wzdark: false,
+            blooded: false,
+            conds: 0,
+            detail: 0,
+            dflag: 0,
+            dkill: 0,
+            dtotal: 0,
+            foobar: WORD_EMPTY,
+            holdng: 0,
+            igo: 0,
+            iwest: 0,
+            knfloc: 0,
+            limit: GAMELIMIT,
+            loc: LOC_START,
+            newloc: LOC_START,
+            numdie: 0,
+            oldloc: 0,
+            oldlc2: 0,
+            oldobj: 0,
+            saved: 0,
+            tally: 0,
+            thresh: 0,
+            trndex: 0,
+            trnluz: 0,
+            turns: 0,
+            zzword: [0; TOKLEN + 1],
+            abbrev: [0; NLOCATIONS as usize + 1],
+            atloc: [0; NLOCATIONS as usize + 1],
+            dseen: [0; NDWARVES + 1],
+            // The sixth dwarf is the pirate. He always starts at his chest's
+            // eventual location inside the maze.
+            dloc: [
+                0,
+                LOC_KINGHALL,
+                LOC_WESTBANK,
+                LOC_Y2,
+                LOC_ALIKE3,
+                LOC_COMPLEX,
+                LOC_DEADEND12,
+            ],
+            odloc: [0; NDWARVES + 1],
+            fixed: [0; NOBJECTS as usize + 1],
+            link: [0; NOBJECTS as usize * 2 + 1],
+            place: [0; NOBJECTS as usize + 1],
+            hinted: [0; NHINTS],
+            hintlc: [0; NHINTS],
+            prop: [0; NOBJECTS as usize + 1],
+        }
+    }
+}
+
+impl Default for Game {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Application settings: not part of the game state proper, and not saved.
+#[derive(Debug)]
+pub struct Settings {
+    pub logfp: Option<File>,
+    pub oldstyle: bool,
+    pub prompt: bool,
+}
+
+impl Settings {
+    pub const fn new() -> Self {
+        Settings {
+            logfp: None,
+            oldstyle: false,
+            prompt: true,
+        }
+    }
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self::new()
+    }
+}

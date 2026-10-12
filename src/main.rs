@@ -11,12 +11,24 @@
 extern crate c2rust_bitfields;
 #[allow(unused_imports)]
 use ::advent_rs;
+pub use advent_rs::src::advent::Game as game_t;
+pub use advent_rs::src::advent::Settings as settings_t;
+use advent_rs::src::globals::{game, settings};
+use advent_rs::src::misc::{drop as drop_0, randrange};
+use advent_rs::src::init::initialise;
 extern "C" {
     pub type _IO_wide_data;
     pub type _IO_codecvt;
     pub type _IO_marker;
     fn exit(__status: ::core::ffi::c_int) -> !;
     static mut stderr: *mut FILE;
+    static mut stdout: *mut FILE;
+    fn setvbuf(
+        __stream: *mut FILE,
+        __buf: *mut ::core::ffi::c_char,
+        __modes: ::core::ffi::c_int,
+        __n: size_t,
+    ) -> ::core::ffi::c_int;
     fn fflush(__stream: *mut FILE) -> ::core::ffi::c_int;
     fn fopen(
         __filename: *const ::core::ffi::c_char,
@@ -54,8 +66,6 @@ extern "C" {
     static mut conditions: [::core::ffi::c_long; 0];
     static travel: [travelop_t; 0];
     static tkey: [::core::ffi::c_long; 0];
-    static mut game: game_t;
-    static mut settings: settings_t;
     fn get_command_input(_: *mut command_t) -> bool;
     fn clear_command(_: *mut command_t);
     fn speak(_: *const ::core::ffi::c_char, ...);
@@ -72,14 +82,10 @@ extern "C" {
     fn move_0(_: obj_t, _: loc_t);
     fn put(_: obj_t, _: ::core::ffi::c_int, _: ::core::ffi::c_int) -> loc_t;
     fn carry(_: obj_t, _: loc_t);
-    #[link_name = "drop"]
-    fn drop_0(_: obj_t, _: loc_t);
     fn atdwrf(_: loc_t) -> ::core::ffi::c_int;
     fn tstbit(_: ::core::ffi::c_int, _: ::core::ffi::c_int) -> bool;
-    fn randrange(_: int32_t) -> int32_t;
     fn terminate(_: termination) -> !;
     fn restore(_: *mut FILE) -> ::core::ffi::c_int;
-    fn initialise() -> ::core::ffi::c_int;
     fn action(_: command_t) -> phase_codes_t;
     fn state_change(_: obj_t, _: ::core::ffi::c_int);
     fn bug(_: bugtype, _: *const ::core::ffi::c_char) -> !;
@@ -861,67 +867,6 @@ pub type loc_t = ::core::ffi::c_int;
 pub type turn_t = ::core::ffi::c_int;
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct game_t {
-    pub lcg_x: int32_t,
-    pub abbnum: ::core::ffi::c_int,
-    pub bonus: score_t,
-    pub chloc: loc_t,
-    pub chloc2: loc_t,
-    pub clock1: turn_t,
-    pub clock2: turn_t,
-    pub clshnt: bool,
-    pub closed: bool,
-    pub closng: bool,
-    pub lmwarn: bool,
-    pub novice: bool,
-    pub panic: bool,
-    pub wzdark: bool,
-    pub blooded: bool,
-    pub conds: ::core::ffi::c_int,
-    pub detail: ::core::ffi::c_int,
-    pub dflag: ::core::ffi::c_int,
-    pub dkill: ::core::ffi::c_int,
-    pub dtotal: ::core::ffi::c_int,
-    pub foobar: ::core::ffi::c_int,
-    pub holdng: ::core::ffi::c_int,
-    pub igo: ::core::ffi::c_int,
-    pub iwest: ::core::ffi::c_int,
-    pub knfloc: ::core::ffi::c_int,
-    pub limit: turn_t,
-    pub loc: loc_t,
-    pub newloc: loc_t,
-    pub numdie: turn_t,
-    pub oldloc: loc_t,
-    pub oldlc2: loc_t,
-    pub oldobj: obj_t,
-    pub saved: ::core::ffi::c_int,
-    pub tally: ::core::ffi::c_int,
-    pub thresh: ::core::ffi::c_int,
-    pub trndex: turn_t,
-    pub trnluz: turn_t,
-    pub turns: turn_t,
-    pub zzword: [::core::ffi::c_char; 6],
-    pub abbrev: [::core::ffi::c_int; 185],
-    pub atloc: [::core::ffi::c_int; 185],
-    pub dseen: [::core::ffi::c_int; 7],
-    pub dloc: [loc_t; 7],
-    pub odloc: [loc_t; 7],
-    pub fixed: [loc_t; 70],
-    pub link: [obj_t; 139],
-    pub place: [loc_t; 70],
-    pub hinted: [::core::ffi::c_int; 10],
-    pub hintlc: [::core::ffi::c_int; 10],
-    pub prop: [::core::ffi::c_int; 70],
-}
-#[derive(Copy, Clone)]
-#[repr(C)]
-pub struct settings_t {
-    pub logfp: *mut FILE,
-    pub oldstyle: bool,
-    pub prompt: bool,
-}
-#[derive(Copy, Clone)]
-#[repr(C)]
 pub struct command_word_t {
     pub raw: [::core::ffi::c_char; 1024],
     pub id: vocab_t,
@@ -1011,11 +956,8 @@ static mut empty_command_word: command_word_t = unsafe {
     }
 };
 unsafe extern "C" fn sig_handler(mut signo: ::core::ffi::c_int) {
-    if signo == SIGINT {
-        if !settings.logfp.is_null() {
-            fflush(settings.logfp);
-        }
-    }
+    // The log file is unbuffered, so there is nothing to flush.
+    let _ = signo;
     exit(EXIT_FAILURE);
 }
 unsafe fn main_0(
@@ -1029,6 +971,10 @@ unsafe fn main_0(
         b"Usage: %s [-l logfilename] [-o] [-r restorefilename]\n\0" as *const u8
             as *const ::core::ffi::c_char;
     let mut rfp: *mut FILE = ::core::ptr::null_mut::<FILE>();
+    // TRANSITIONAL: converted modules print through Rust's stdout while the
+    // rest still use libc's; make libc's unbuffered so the two interleave
+    // in order.
+    setvbuf(stdout, ::core::ptr::null_mut(), 2, 0);
     loop {
         ch = getopt(argc, argv as *const *mut ::core::ffi::c_char, opts);
         if !(ch != EOF) {
@@ -1036,9 +982,9 @@ unsafe fn main_0(
         }
         match ch {
             108 => {
-                settings.logfp =
-                    fopen(optarg, b"w\0" as *const u8 as *const ::core::ffi::c_char) as *mut FILE;
-                if settings.logfp.is_null() {
+                let name = ::std::ffi::CStr::from_ptr(optarg).to_string_lossy().into_owned();
+                settings.logfp = ::std::fs::File::create(name).ok();
+                if settings.logfp.is_none() {
                     fprintf(
                         stderr,
                         b"advent: can't open logfile %s for write\n\0" as *const u8
@@ -1091,7 +1037,31 @@ unsafe fn main_0(
             }
         }
     }
-    let mut seedval: ::core::ffi::c_int = initialise();
+    // TRANSITIONAL: this module still reads the raw conditions table, so mark
+    // the forced-move locations in it the way C's initialise() did.
+    let mut i_0: ::core::ffi::c_int = 1 as ::core::ffi::c_int;
+    while i_0 <= advent_rs::src::dungeon_bridge::NLOCATIONS {
+        if !((*(&raw const locations as *const location_t).offset(i_0 as isize))
+            .description
+            .big
+            .is_null()
+            || *(&raw const tkey as *const ::core::ffi::c_long).offset(i_0 as isize)
+                == 0 as ::core::ffi::c_long)
+        {
+            let mut k: ::core::ffi::c_int = *(&raw const tkey as *const ::core::ffi::c_long)
+                .offset(i_0 as isize)
+                as ::core::ffi::c_int;
+            if (*(&raw const travel as *const travelop_t).offset(k as isize)).motion
+                == 1 as ::core::ffi::c_long
+            {
+                // COND_FORCED is bit 8.
+                *(&raw mut conditions as *mut ::core::ffi::c_long).offset(i_0 as isize) |=
+                    ((1 as ::core::ffi::c_int) << 8) as ::core::ffi::c_long;
+            }
+        }
+        i_0 += 1;
+    }
+    let mut seedval: ::core::ffi::c_int = initialise(&mut game, &settings);
     if rfp.is_null() {
         game.novice = yes(
             *(&raw mut arbitrary_messages as *mut *const ::core::ffi::c_char)
@@ -1107,12 +1077,9 @@ unsafe fn main_0(
     } else {
         restore(rfp);
     }
-    if !settings.logfp.is_null() {
-        fprintf(
-            settings.logfp,
-            b"seed %d\n\0" as *const u8 as *const ::core::ffi::c_char,
-            seedval,
-        );
+    if let Some(logfp) = settings.logfp.as_mut() {
+        use std::io::Write;
+        let _ = writeln!(logfp, "seed {}", seedval);
     }
     loop {
         if !do_move() {
@@ -1332,7 +1299,7 @@ unsafe extern "C" fn spotted_by_pirate(mut i: ::core::ffi::c_int) -> bool {
         game.odloc[PIRATE as usize] = game.chloc;
         game.dseen[PIRATE as usize] = false_0;
     } else if game.odloc[PIRATE as usize] != game.dloc[PIRATE as usize]
-        && randrange(100 as int32_t) < 20 as int32_t
+        && randrange(&mut game, 100 as int32_t) < 20 as int32_t
     {
         rspeak(PIRATE_RUSTLES as ::core::ffi::c_int as vocab_t);
     }
@@ -1358,7 +1325,7 @@ unsafe extern "C" fn spotted_by_pirate(mut i: ::core::ffi::c_int) -> bool {
                         carry(treasure_0 as obj_t, game.loc);
                     }
                     if game.place[treasure_0 as usize] == CARRIED {
-                        drop_0(treasure_0 as obj_t, game.chloc);
+                        drop_0(&mut game, treasure_0 as obj_t, game.chloc);
                     }
                 }
             }
@@ -1421,12 +1388,12 @@ unsafe extern "C" fn dwarfmove() -> bool {
                     7 as ::core::ffi::c_int,
                 ) as ::core::ffi::c_int
                     != 0))
-            || randrange(100 as int32_t) < 95 as int32_t
+            || randrange(&mut game, 100 as int32_t) < 95 as int32_t
                 && (!tstbit(
                     *(&raw mut conditions as *mut ::core::ffi::c_long).offset(game.loc as isize)
                         as ::core::ffi::c_int,
                     4 as ::core::ffi::c_int,
-                ) || randrange(100 as int32_t) < 85 as int32_t)
+                ) || randrange(&mut game, 100 as int32_t) < 85 as int32_t)
         {
             return true_0 != 0;
         }
@@ -1434,8 +1401,8 @@ unsafe extern "C" fn dwarfmove() -> bool {
         let mut i: ::core::ffi::c_int = 1 as ::core::ffi::c_int;
         while i <= 2 as ::core::ffi::c_int {
             let mut j: ::core::ffi::c_int = 1 as ::core::ffi::c_int
-                + randrange(NDWARVES as int32_t - 1 as int32_t) as ::core::ffi::c_int;
-            if randrange(100 as int32_t) < 50 as int32_t {
+                + randrange(&mut game, NDWARVES as int32_t - 1 as int32_t) as ::core::ffi::c_int;
+            if randrange(&mut game, 100 as int32_t) < 50 as int32_t {
                 game.dloc[j as usize] = 0 as ::core::ffi::c_int as loc_t;
             }
             i += 1;
@@ -1449,7 +1416,7 @@ unsafe extern "C" fn dwarfmove() -> bool {
             i_0 += 1;
         }
         rspeak(DWARF_RAN as ::core::ffi::c_int as vocab_t);
-        drop_0(AXE as ::core::ffi::c_int as obj_t, game.loc);
+        drop_0(&mut game, AXE as ::core::ffi::c_int as obj_t, game.loc);
         return true_0 != 0;
     }
     game.dtotal = 0 as ::core::ffi::c_int;
@@ -1541,7 +1508,7 @@ unsafe extern "C" fn dwarfmove() -> bool {
             if j_0 >= 2 as ::core::ffi::c_uint {
                 j_0 = j_0.wrapping_sub(1);
             }
-            j_0 = (1 as int32_t + randrange(j_0 as int32_t)) as ::core::ffi::c_uint;
+            j_0 = (1 as int32_t + randrange(&mut game, j_0 as int32_t)) as ::core::ffi::c_uint;
             game.odloc[i_1 as usize] = game.dloc[i_1 as usize];
             game.dloc[i_1 as usize] = tk[j_0 as usize];
             game.dseen[i_1 as usize] = (game.dseen[i_1 as usize] != 0
@@ -1570,7 +1537,7 @@ unsafe extern "C" fn dwarfmove() -> bool {
                         if game.knfloc >= 0 as ::core::ffi::c_int {
                             game.knfloc = game.loc as ::core::ffi::c_int;
                         }
-                        if randrange(1000 as int32_t)
+                        if randrange(&mut game, 1000 as int32_t)
                             < 95 as int32_t * (game.dflag as int32_t - 2 as int32_t)
                         {
                             stick += 1;
@@ -1652,7 +1619,7 @@ unsafe extern "C" fn croak() {
         while j <= NOBJECTS {
             let mut i: ::core::ffi::c_int = NOBJECTS + 1 as ::core::ffi::c_int - j;
             if game.place[i as usize] == CARRIED {
-                drop_0(
+                drop_0(&mut game, 
                     i as obj_t,
                     if i == LAMP as ::core::ffi::c_int {
                         LOC_START as ::core::ffi::c_int as loc_t
@@ -1699,7 +1666,7 @@ unsafe extern "C" fn describe_location() {
     }
     speak(msg);
     if game.loc == LOC_Y2 as ::core::ffi::c_int
-        && randrange(100 as int32_t) < 25 as int32_t
+        && randrange(&mut game, 100 as int32_t) < 25 as int32_t
         && !game.closng
     {
         rspeak(SAYS_PLUGH as ::core::ffi::c_int as vocab_t);
@@ -1887,7 +1854,7 @@ unsafe extern "C" fn playermove(mut motion: ::core::ffi::c_int) {
                         == cond_pct as ::core::ffi::c_int as ::core::ffi::c_uint
                 {
                     if condarg1 == 0 as ::core::ffi::c_int
-                        || randrange(100 as int32_t) < condarg1 as int32_t
+                        || randrange(&mut game, 100 as int32_t) < condarg1 as int32_t
                     {
                         break;
                     }
@@ -1951,7 +1918,7 @@ unsafe extern "C" fn playermove(mut motion: ::core::ffi::c_int) {
                     return;
                 }
                 2 => {
-                    drop_0(EMERALD as ::core::ffi::c_int as obj_t, game.loc);
+                    drop_0(&mut game, EMERALD as ::core::ffi::c_int as obj_t, game.loc);
                     let mut te_tmp_1: ::core::ffi::c_int = travel_entry;
                     loop {
                         if (*(&raw const travel as *const travelop_t).offset(te_tmp_1 as isize))
@@ -2015,7 +1982,7 @@ unsafe extern "C" fn playermove(mut motion: ::core::ffi::c_int) {
                         }
                         state_change(CHASM as ::core::ffi::c_int as obj_t, BRIDGE_WRECKED);
                         game.prop[TROLL as ::core::ffi::c_int as usize] = TROLL_GONE;
-                        drop_0(BEAR as ::core::ffi::c_int as obj_t, game.newloc);
+                        drop_0(&mut game, BEAR as ::core::ffi::c_int as obj_t, game.newloc);
                         game.fixed[BEAR as ::core::ffi::c_int as usize] = IS_FIXED as loc_t;
                         game.prop[BEAR as ::core::ffi::c_int as usize] = BEAR_DEAD;
                         game.oldlc2 = game.newloc;
@@ -2487,7 +2454,7 @@ unsafe extern "C" fn do_move() -> bool {
             || game.fixed[LAMP as ::core::ffi::c_int as usize] == game.loc
             || game.place[LAMP as ::core::ffi::c_int as usize] == CARRIED)))
         && game.wzdark as ::core::ffi::c_int != 0
-        && randrange(100 as int32_t) < 35 as int32_t
+        && randrange(&mut game, 100 as int32_t) < 35 as int32_t
     {
         rspeak(PIT_FALL as ::core::ffi::c_int as vocab_t);
         game.oldlc2 = game.loc;
