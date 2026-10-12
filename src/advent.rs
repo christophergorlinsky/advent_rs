@@ -2,6 +2,7 @@
 //! `advent.h`).
 
 use std::fs::File;
+use std::io::Write;
 
 use super::dungeon_bridge::*;
 
@@ -9,6 +10,8 @@ use super::dungeon_bridge::*;
 pub const LCG_A: i64 = 1093;
 pub const LCG_C: i64 = 221587;
 pub const LCG_M: i64 = 1048576;
+
+pub const VERSION: &str = "1.9";
 
 pub const LINESIZE: usize = 1024;
 /// Number of significant characters in a token.
@@ -57,6 +60,44 @@ pub const IS_FREE: Loc = 0;
 /// Turn counter or threshold.
 pub type Turn = i32;
 
+/// The kind of finishing bonus the player is getting.
+#[repr(u32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScoreBonus {
+    None,
+    Splatter,
+    Defeat,
+    Victory,
+}
+
+/// How the game is ending (or, for `ScoreGame`, just being scored).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Termination {
+    EndGame,
+    QuitGame,
+    ScoreGame,
+}
+
+/// True if location `loc` has condition bit `bit` set.
+pub fn cndbit(loc: Loc, bit: i32) -> bool {
+    CONDITIONS[loc as usize] & (1 << bit) != 0
+}
+
+/// True if `loc` is part of the forest.
+pub fn forest(loc: Loc) -> bool {
+    cndbit(loc, COND_FOREST)
+}
+
+/// True if `loc` is not in the cave.
+pub fn outside(loc: Loc) -> bool {
+    cndbit(loc, COND_ABOVE) || forest(loc)
+}
+
+/// True if `loc` is in the cave or the building at the start of the game.
+pub fn inside(loc: Loc) -> bool {
+    !outside(loc) || loc == LOC_BUILDING
+}
+
 /// The complete state of a game in progress.
 ///
 /// TRANSITIONAL: the layout still matches the C `struct game_t` because
@@ -69,7 +110,7 @@ pub struct Game {
     /// How often to print long descriptions.
     pub abbnum: i32,
     /// What kind of finishing bonus we are getting.
-    pub bonus: u32,
+    pub bonus: ScoreBonus,
     /// Pirate chest location.
     pub chloc: Loc,
     /// Pirate chest alternate location.
@@ -177,7 +218,7 @@ impl Game {
         Game {
             lcg_x: 0,
             abbnum: 5,
-            bonus: 0,
+            bonus: ScoreBonus::None,
             // The pirate's chest is at chloc; chloc2 is the dead end in the
             // other maze.
             chloc: LOC_DEADEND12,
@@ -269,4 +310,10 @@ impl Default for Settings {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Flush standard output and end the process.
+pub fn exit(code: i32) -> ! {
+    let _ = std::io::stdout().flush();
+    std::process::exit(code)
 }

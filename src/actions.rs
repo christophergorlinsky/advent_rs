@@ -1,6 +1,8 @@
 pub use crate::src::advent::Game as game_t;
 use crate::src::globals::{game};
 use crate::src::misc::{drop as drop_0, randrange, set_seed};
+use crate::src::score::{score, terminate};
+use crate::src::advent::{ScoreBonus, Termination};
 extern "C" {
     fn strtol(
         __nptr: *const ::core::ffi::c_char,
@@ -28,8 +30,6 @@ extern "C" {
     fn carry(_: obj_t, _: loc_t);
     fn atdwrf(_: loc_t) -> ::core::ffi::c_int;
     fn tstbit(_: ::core::ffi::c_int, _: ::core::ffi::c_int) -> bool;
-    fn score(_: termination) -> ::core::ffi::c_int;
-    fn terminate(_: termination) -> !;
     fn suspend() -> ::core::ffi::c_int;
     fn resume() -> ::core::ffi::c_int;
     fn state_change(_: obj_t, _: ::core::ffi::c_int);
@@ -1135,16 +1135,16 @@ unsafe extern "C" fn blast() {
             || game.fixed[ROD2 as ::core::ffi::c_int as usize] == game.loc
             || game.place[ROD2 as ::core::ffi::c_int as usize] == CARRIED
         {
-            game.bonus = splatter;
+            game.bonus = ScoreBonus::Splatter;
             rspeak(SPLATTER_MESSAGE as ::core::ffi::c_int as vocab_t);
         } else if game.loc == LOC_NE as ::core::ffi::c_int {
-            game.bonus = defeat;
+            game.bonus = ScoreBonus::Defeat;
             rspeak(DEFEAT_MESSAGE as ::core::ffi::c_int as vocab_t);
         } else {
-            game.bonus = victory;
+            game.bonus = ScoreBonus::Victory;
             rspeak(VICTORY_MESSAGE as ::core::ffi::c_int as vocab_t);
         }
-        terminate(endgame);
+        terminate(&game, Termination::EndGame);
     };
 }
 unsafe extern "C" fn vbreak(mut verb: verb_t, mut obj: obj_t) -> phase_codes_t {
@@ -2437,7 +2437,7 @@ unsafe extern "C" fn quit() -> phase_codes_t {
         *(&raw mut arbitrary_messages as *mut *const ::core::ffi::c_char)
             .offset(OK_MAN as ::core::ffi::c_int as isize),
     ) {
-        terminate(quitgame);
+        terminate(&game, Termination::QuitGame);
     }
     return GO_CLEAROBJ;
 }
@@ -2959,7 +2959,7 @@ pub unsafe extern "C" fn action(mut command: command_t) -> phase_codes_t {
                         return GO_CLEAROBJ;
                     }
                     24 => {
-                        score(scoregame);
+                        score(&game, Termination::ScoreGame);
                         return GO_CLEAROBJ;
                     }
                     25 | 26 | 27 | 28 | 29 => {

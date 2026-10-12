@@ -1725,9 +1725,107 @@ pub const VERSION: [::core::ffi::c_char; 4] =
 /// TRANSITIONAL: the parts of this module already converted to safe Rust.
 /// They live in their own module so the `game` static imported above is not
 /// in scope here.
-mod converted {
+pub mod converted {
+    use std::fmt::Write as _;
+
     use crate::src::advent::*;
     use crate::src::dungeon_bridge::*;
+
+    /// A value substituted for a `%d` or `%s` specifier in a message.
+    #[derive(Debug, Clone, Copy)]
+    pub enum Arg<'a> {
+        Int(i32),
+        Str(&'a str),
+    }
+
+    impl From<i32> for Arg<'_> {
+        fn from(n: i32) -> Self {
+            Arg::Int(n)
+        }
+    }
+
+    impl<'a> From<&'a str> for Arg<'a> {
+        fn from(s: &'a str) -> Self {
+            Arg::Str(s)
+        }
+    }
+
+    /// Expand a message template. `%d` and `%s` take the next argument, `%S`
+    /// becomes "s" unless the previous number was 1, and `%V` is the program
+    /// version. "floor" becomes "ground" when the player is outdoors.
+    fn render(game: &Game, msg: &str, args: &[Arg]) -> String {
+        let bytes = msg.as_bytes();
+        let mut args = args.iter();
+        let mut out = String::with_capacity(msg.len());
+        let mut pluralize = false;
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] != b'%' {
+                // Least obtrusive way to deal with artifacts "on the floor"
+                // being dropped outside of both cave and building.
+                if msg[i..].starts_with("floor")
+                    && matches!(bytes.get(i + 5), None | Some(b' ' | b'.'))
+                    && !inside(game.loc)
+                {
+                    out.push_str("ground");
+                    i += 5;
+                } else {
+                    out.push(char::from(bytes[i]));
+                    i += 1;
+                }
+                continue;
+            }
+            match bytes.get(i + 1) {
+                Some(b'd') => match args.next() {
+                    Some(&Arg::Int(n)) => {
+                        write!(out, "{n}").unwrap();
+                        pluralize = n != 1;
+                    }
+                    other => panic!("%d in {msg:?} needs a number, got {other:?}"),
+                },
+                Some(b's') => match args.next() {
+                    Some(&Arg::Str(s)) => out.push_str(s),
+                    other => panic!("%s in {msg:?} needs a string, got {other:?}"),
+                },
+                Some(b'S') if pluralize => out.push('s'),
+                Some(b'V') => out.push_str(VERSION),
+                _ => {}
+            }
+            i += 2;
+        }
+        out
+    }
+
+    fn vspeak(game: &Game, msg: Option<&str>, blank: bool, args: &[Arg]) {
+        let Some(msg) = msg.filter(|m| !m.is_empty()) else {
+            return;
+        };
+        if blank {
+            println!();
+        }
+        println!("{}", render(game, msg, args));
+    }
+
+    /// Print a message preceded by a blank line. Does nothing for a missing
+    /// or empty message.
+    pub fn speak(game: &Game, msg: Option<&str>) {
+        vspeak(game, msg, true, &[]);
+    }
+
+    /// Like `speak`, filling the message's specifiers from `args`.
+    pub fn speak_with(game: &Game, msg: Option<&str>, args: &[Arg]) {
+        vspeak(game, msg, true, args);
+    }
+
+    /// Print the i-th "random" message (section 6 of the database).
+    pub fn rspeak(game: &Game, i: Vocab) {
+        vspeak(game, ARBITRARY_MESSAGES[i as usize], true, &[]);
+    }
+
+    /// Like `rspeak`, filling the message's specifiers from `args`.
+    pub fn rspeak_with(game: &Game, i: Vocab, args: &[Arg]) {
+        vspeak(game, ARBITRARY_MESSAGES[i as usize], true, args);
+    }
 
     /// Place an object at a given location, prefixing it onto the game.atloc
     /// list. Decrement game.holdng if the object was being toted.

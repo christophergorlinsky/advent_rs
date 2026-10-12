@@ -16,6 +16,8 @@ pub use advent_rs::src::advent::Settings as settings_t;
 use advent_rs::src::globals::{game, settings};
 use advent_rs::src::misc::{drop as drop_0, randrange};
 use advent_rs::src::init::initialise;
+use advent_rs::src::score::{terminate};
+use advent_rs::src::advent::{ScoreBonus, Termination};
 extern "C" {
     pub type _IO_wide_data;
     pub type _IO_codecvt;
@@ -84,7 +86,6 @@ extern "C" {
     fn carry(_: obj_t, _: loc_t);
     fn atdwrf(_: loc_t) -> ::core::ffi::c_int;
     fn tstbit(_: ::core::ffi::c_int, _: ::core::ffi::c_int) -> bool;
-    fn terminate(_: termination) -> !;
     fn restore(_: *mut FILE) -> ::core::ffi::c_int;
     fn action(_: command_t) -> phase_codes_t;
     fn state_change(_: obj_t, _: ::core::ffi::c_int);
@@ -1089,7 +1090,7 @@ unsafe fn main_0(
             break;
         }
     }
-    terminate(quitgame);
+    terminate(&game, Termination::QuitGame);
 }
 unsafe extern "C" fn checkhints() {
     if *(&raw mut conditions as *mut ::core::ffi::c_long).offset(game.loc as isize)
@@ -1599,7 +1600,7 @@ unsafe extern "C" fn croak() {
     game.numdie += 1;
     if game.closng {
         rspeak(DEATH_CLOSING as ::core::ffi::c_int as vocab_t);
-        terminate(endgame);
+        terminate(&game, Termination::EndGame);
     } else if !yes(
         query,
         yes_response,
@@ -1607,7 +1608,7 @@ unsafe extern "C" fn croak() {
             .offset(OK_MAN as ::core::ffi::c_int as isize),
     ) || game.numdie == NDEATHS
     {
-        terminate(endgame);
+        terminate(&game, Termination::EndGame);
     } else {
         game.place[OIL as ::core::ffi::c_int as usize] = LOC_NOWHERE as ::core::ffi::c_int as loc_t;
         game.place[WATER as ::core::ffi::c_int as usize] =
@@ -2694,7 +2695,7 @@ unsafe extern "C" fn do_command() -> bool {
                         }
                         7 => {
                             rspeak(DWARVES_AWAKEN as ::core::ffi::c_int as vocab_t);
-                            terminate(endgame);
+                            terminate(&game, Termination::EndGame);
                         }
                         3 => {
                             clear_command(&raw mut command);
