@@ -18,7 +18,7 @@ use std::io::{Read, Write};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::advent::*;
-use super::dungeon_bridge::*;
+use super::dungeon::*;
 use super::misc::{rspeak, rspeak_with, yes};
 use super::misc::read_line;
 

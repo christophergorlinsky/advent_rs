@@ -1,7 +1,7 @@
 //! Scoring and wrap-up.
 
 use super::advent::*;
-use super::dungeon_bridge::*;
+use super::dungeon::*;
 use super::misc::{rspeak, rspeak_with, speak};
 
 /// A score and the maximum possible score it is out of.

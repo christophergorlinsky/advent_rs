@@ -15,7 +15,6 @@ pub mod src {
     pub mod actions;
     pub mod advent;
     pub mod dungeon;
-    pub mod dungeon_bridge;
     pub mod init;
     pub mod misc;
     pub mod saveresume;

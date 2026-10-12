@@ -13,7 +13,7 @@ use std::io::Write;
 
 use advent_rs::src::actions::action;
 use advent_rs::src::advent::*;
-use advent_rs::src::dungeon_bridge::*;
+use advent_rs::src::dungeon::*;
 use advent_rs::src::init::initialise;
 use advent_rs::src::misc::*;
 use advent_rs::src::saveresume::restore;

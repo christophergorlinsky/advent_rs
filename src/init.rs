@@ -3,7 +3,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::advent::*;
-use super::dungeon_bridge::*;
+use super::dungeon::*;
 use super::misc::{drop, set_seed};
 
 /// Set up a new game: seed the random number generator from the clock, place

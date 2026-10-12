@@ -1,7 +1,7 @@
 //! Actions for the dungeon-running code.
 
 use super::advent::*;
-use super::dungeon_bridge::*;
+use super::dungeon::*;
 use super::misc::*;
 use super::saveresume::{resume, suspend};
 use super::score::{score, terminate};

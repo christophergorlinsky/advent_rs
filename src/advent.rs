@@ -4,7 +4,7 @@
 use std::fs::File;
 use std::io::Write;
 
-use super::dungeon_bridge::*;
+use super::dungeon::*;
 
 // LCG PRNG parameters tested against Knuth vol. 2. by the original authors.
 pub const LCG_A: i64 = 1093;

@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 use std::io::{self, BufRead, IsTerminal, Write as _};
 
 use super::advent::*;
-use super::dungeon_bridge::*;
+use super::dungeon::*;
 
 /*  I/O routines (speak, pspeak, rspeak, sspeak, get_input, yes) */
 
