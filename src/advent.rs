@@ -70,6 +70,23 @@ pub enum ScoreBonus {
     Victory,
 }
 
+/// What the main loop should do after a command has been handled.
+///
+/// These were at one time FORTRAN line numbers. The values don't matter, but
+/// perturb their order at your peril.
+#[repr(u32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PhaseCode {
+    Terminate,
+    Move,
+    Top,
+    ClearObj,
+    CheckHint,
+    Word2,
+    Unknown,
+    DwarfWake,
+}
+
 /// How the game is ending (or, for `ScoreGame`, just being scored).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Termination {
@@ -100,11 +117,8 @@ pub fn inside(loc: Loc) -> bool {
 
 /// The complete state of a game in progress.
 ///
-/// TRANSITIONAL: the layout still matches the C `struct game_t` because
-/// modules that have not been converted yet use it through the
-/// `globals::game` static.
-#[repr(C)]
-#[derive(Clone, Copy)]
+/// Everything except `settings` is saved by the suspend command.
+#[derive(Debug)]
 pub struct Game {
     pub lcg_x: i32,
     /// How often to print long descriptions.
@@ -210,6 +224,8 @@ pub struct Game {
     pub hintlc: [i32; NHINTS],
     /// Object state array.
     pub prop: [i32; NOBJECTS as usize + 1],
+    /// How the program was invoked; not part of a saved game.
+    pub settings: Settings,
 }
 
 impl Game {
@@ -278,6 +294,7 @@ impl Game {
             hinted: [0; NHINTS],
             hintlc: [0; NHINTS],
             prop: [0; NOBJECTS as usize + 1],
+            settings: Settings::new(),
         }
     }
 }

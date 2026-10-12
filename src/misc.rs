@@ -1,7 +1,6 @@
 use ::c2rust_bitfields;
 pub use crate::src::advent::Game as game_t;
-pub use crate::src::advent::Settings as settings_t;
-use crate::src::globals::{game, settings};
+use crate::src::globals::game;
 extern "C" {
     pub type _IO_wide_data;
     pub type _IO_codecvt;
@@ -1077,7 +1076,7 @@ unsafe extern "C" fn word_count(mut str: *mut ::core::ffi::c_char) -> ::core::ff
 unsafe extern "C" fn get_input() -> *mut ::core::ffi::c_char {
     let mut input_prompt: [::core::ffi::c_char; 3] =
         ::core::mem::transmute::<[u8; 3], [::core::ffi::c_char; 3]>(*b"> \0");
-    if !settings.prompt {
+    if !game.settings.prompt {
         input_prompt[0 as ::core::ffi::c_int as usize] = '\0' as i32 as ::core::ffi::c_char;
     }
     printf(b"\n\0" as *const u8 as *const ::core::ffi::c_char);
@@ -1102,7 +1101,7 @@ unsafe extern "C" fn get_input() -> *mut ::core::ffi::c_char {
             input,
         );
     }
-    if let Some(logfp) = settings.logfp.as_mut() {
+    if let Some(logfp) = game.settings.logfp.as_mut() {
         use std::io::Write;
         let line = ::std::ffi::CStr::from_ptr(input).to_string_lossy();
         let _ = writeln!(logfp, "{}", line);
@@ -1313,7 +1312,7 @@ unsafe extern "C" fn get_motion_vocab_id(
                         *word.offset(0 as ::core::ffi::c_int as isize) as ::core::ffi::c_int,
                     )
                     .is_null()
-                    || !settings.oldstyle)
+                    || !game.settings.oldstyle)
             {
                 return i;
             }
@@ -1376,7 +1375,7 @@ unsafe extern "C" fn get_action_vocab_id(
                         *word.offset(0 as ::core::ffi::c_int as isize) as ::core::ffi::c_int,
                     )
                     .is_null()
-                    || !settings.oldstyle)
+                    || !game.settings.oldstyle)
             {
                 return i;
             }
@@ -1478,7 +1477,7 @@ unsafe extern "C" fn tokenize(mut raw: *mut ::core::ffi::c_char, mut cmd: *mut c
             .offset(1 as ::core::ffi::c_int as isize))
         .raw as *mut ::core::ffi::c_char,
     );
-    if settings.oldstyle {
+    if game.settings.oldstyle {
         (*cmd).word[1 as ::core::ffi::c_int as usize].raw[(TOKLEN + TOKLEN) as usize] =
             '\0' as i32 as ::core::ffi::c_char;
         (*cmd).word[0 as ::core::ffi::c_int as usize].raw[(TOKLEN + TOKLEN) as usize] =
@@ -1722,11 +1721,30 @@ pub unsafe extern "C" fn state_change(mut obj: obj_t, mut state: ::core::ffi::c_
 pub const VERSION: [::core::ffi::c_char; 4] =
     unsafe { ::core::mem::transmute::<[u8; 4], [::core::ffi::c_char; 4]>(*b"1.9\0") };
 
+/// TRANSITIONAL: read one line through libedit, the same way the unconverted
+/// input code does, so that both share one input stream. Replaced with a
+/// std-based reader when the rest of this module is converted.
+pub fn read_line_libedit(prompt: &str) -> Option<String> {
+    let prompt = ::std::ffi::CString::new(prompt).expect("prompt has no NUL");
+    // SAFETY: readline returns NULL or a malloc'd NUL-terminated string,
+    // which we copy and then free.
+    unsafe {
+        let line = readline(prompt.as_ptr());
+        if line.is_null() {
+            return None;
+        }
+        let text = ::std::ffi::CStr::from_ptr(line).to_string_lossy().into_owned();
+        free(line as *mut ::core::ffi::c_void);
+        Some(text)
+    }
+}
+
 /// TRANSITIONAL: the parts of this module already converted to safe Rust.
 /// They live in their own module so the `game` static imported above is not
 /// in scope here.
 pub mod converted {
     use std::fmt::Write as _;
+    use std::io::{IsTerminal, Write as _};
 
     use crate::src::advent::*;
     use crate::src::dungeon_bridge::*;
@@ -1815,6 +1833,74 @@ pub mod converted {
     /// Like `speak`, filling the message's specifiers from `args`.
     pub fn speak_with(game: &Game, msg: Option<&str>, args: &[Arg]) {
         vspeak(game, msg, true, args);
+    }
+
+    /// Read a line of input, skipping comment lines that start with '#'.
+    /// Echoes the line when input is not a terminal (so transcripts read
+    /// properly) and copies it to the log file if there is one. Returns None
+    /// at end of input.
+    pub fn get_input(game: &mut Game) -> Option<String> {
+        let prompt = if game.settings.prompt { "> " } else { "" };
+
+        // Print a blank line.
+        println!();
+
+        let mut input = loop {
+            let line = super::read_line_libedit(prompt)?;
+            if !line.starts_with('#') {
+                break line;
+            }
+        };
+
+        if let Some(end) = input.find('\n') {
+            input.truncate(end);
+        }
+
+        if !std::io::stdin().is_terminal() {
+            println!("{prompt}{input}");
+        }
+        if let Some(logfp) = game.settings.logfp.as_mut() {
+            let _ = writeln!(logfp, "{input}");
+        }
+
+        Some(input)
+    }
+
+    /// Print `question` and wait for a yes/no answer. If yes, print
+    /// `yes_response` and return true; if no, print `no_response` and return
+    /// false. Any answer starting with "y" or "n" counts.
+    pub fn yes(
+        game: &mut Game,
+        question: Option<&str>,
+        yes_response: Option<&str>,
+        no_response: Option<&str>,
+    ) -> bool {
+        loop {
+            speak(game, question);
+
+            // Should be unreachable: input should never run out here.
+            let Some(reply) = get_input(game) else {
+                exit(0);
+            };
+            if reply.is_empty() {
+                rspeak(game, PLEASE_ANSWER);
+                continue;
+            }
+
+            let first_word = reply
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if first_word.starts_with('y') {
+                speak(game, yes_response);
+                return true;
+            } else if first_word.starts_with('n') {
+                speak(game, no_response);
+                return false;
+            }
+            rspeak(game, PLEASE_ANSWER);
+        }
     }
 
     /// Print the i-th "random" message (section 6 of the database).

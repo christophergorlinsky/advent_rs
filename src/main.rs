@@ -12,12 +12,12 @@ extern crate c2rust_bitfields;
 #[allow(unused_imports)]
 use ::advent_rs;
 pub use advent_rs::src::advent::Game as game_t;
-pub use advent_rs::src::advent::Settings as settings_t;
-use advent_rs::src::globals::{game, settings};
+use advent_rs::src::globals::game;
 use advent_rs::src::misc::{drop as drop_0, randrange};
 use advent_rs::src::init::initialise;
 use advent_rs::src::score::{terminate};
 use advent_rs::src::advent::{ScoreBonus, Termination};
+use advent_rs::src::saveresume::restore;
 extern "C" {
     pub type _IO_wide_data;
     pub type _IO_codecvt;
@@ -86,7 +86,6 @@ extern "C" {
     fn carry(_: obj_t, _: loc_t);
     fn atdwrf(_: loc_t) -> ::core::ffi::c_int;
     fn tstbit(_: ::core::ffi::c_int, _: ::core::ffi::c_int) -> bool;
-    fn restore(_: *mut FILE) -> ::core::ffi::c_int;
     fn action(_: command_t) -> phase_codes_t;
     fn state_change(_: obj_t, _: ::core::ffi::c_int);
     fn bug(_: bugtype, _: *const ::core::ffi::c_char) -> !;
@@ -971,7 +970,7 @@ unsafe fn main_0(
     let mut usage: *const ::core::ffi::c_char =
         b"Usage: %s [-l logfilename] [-o] [-r restorefilename]\n\0" as *const u8
             as *const ::core::ffi::c_char;
-    let mut rfp: *mut FILE = ::core::ptr::null_mut::<FILE>();
+    let mut rfp: Option<::std::fs::File> = None;
     // TRANSITIONAL: converted modules print through Rust's stdout while the
     // rest still use libc's; make libc's unbuffered so the two interleave
     // in order.
@@ -984,8 +983,8 @@ unsafe fn main_0(
         match ch {
             108 => {
                 let name = ::std::ffi::CStr::from_ptr(optarg).to_string_lossy().into_owned();
-                settings.logfp = ::std::fs::File::create(name).ok();
-                if settings.logfp.is_none() {
+                game.settings.logfp = ::std::fs::File::create(name).ok();
+                if game.settings.logfp.is_none() {
                     fprintf(
                         stderr,
                         b"advent: can't open logfile %s for write\n\0" as *const u8
@@ -999,12 +998,13 @@ unsafe fn main_0(
                 );
             }
             111 => {
-                settings.oldstyle = true_0 != 0;
-                settings.prompt = false_0 != 0;
+                game.settings.oldstyle = true_0 != 0;
+                game.settings.prompt = false_0 != 0;
             }
             114 => {
-                rfp = fopen(optarg, b"r\0" as *const u8 as *const ::core::ffi::c_char) as *mut FILE;
-                if rfp.is_null() {
+                let name = ::std::ffi::CStr::from_ptr(optarg).to_string_lossy().into_owned();
+                rfp = ::std::fs::File::open(name).ok();
+                if rfp.is_none() {
                     fprintf(
                         stderr,
                         b"advent: can't open save file %s for read\n\0" as *const u8
@@ -1062,8 +1062,10 @@ unsafe fn main_0(
         }
         i_0 += 1;
     }
-    let mut seedval: ::core::ffi::c_int = initialise(&mut game, &settings);
-    if rfp.is_null() {
+    let mut seedval: ::core::ffi::c_int = initialise(&mut game);
+    if let Some(rfp) = rfp {
+        restore(&mut game, rfp);
+    } else {
         game.novice = yes(
             *(&raw mut arbitrary_messages as *mut *const ::core::ffi::c_char)
                 .offset(WELCOME_YOU as ::core::ffi::c_int as isize),
@@ -1075,10 +1077,8 @@ unsafe fn main_0(
         if game.novice {
             game.limit = NOVICELIMIT as turn_t;
         }
-    } else {
-        restore(rfp);
     }
-    if let Some(logfp) = settings.logfp.as_mut() {
+    if let Some(logfp) = game.settings.logfp.as_mut() {
         use std::io::Write;
         let _ = writeln!(logfp, "seed {}", seedval);
     }
@@ -2608,7 +2608,7 @@ unsafe extern "C" fn do_command() -> bool {
                                 command.word[0 as ::core::ffi::c_int as usize].id as verb_t;
                         }
                         4 => {
-                            if !settings.oldstyle {
+                            if !game.settings.oldstyle {
                                 sspeak(
                                     DONT_KNOW as ::core::ffi::c_int,
                                     &raw mut (*(&raw mut command.word as *mut command_word_t)

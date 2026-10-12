@@ -3,6 +3,7 @@ use crate::src::globals::{game};
 use crate::src::misc::{drop as drop_0, randrange, set_seed};
 use crate::src::score::{score, terminate};
 use crate::src::advent::{ScoreBonus, Termination};
+use crate::src::saveresume::{resume, suspend};
 extern "C" {
     fn strtol(
         __nptr: *const ::core::ffi::c_char,
@@ -30,8 +31,6 @@ extern "C" {
     fn carry(_: obj_t, _: loc_t);
     fn atdwrf(_: loc_t) -> ::core::ffi::c_int;
     fn tstbit(_: ::core::ffi::c_int, _: ::core::ffi::c_int) -> bool;
-    fn suspend() -> ::core::ffi::c_int;
-    fn resume() -> ::core::ffi::c_int;
     fn state_change(_: obj_t, _: ::core::ffi::c_int);
     fn bug(_: bugtype, _: *const ::core::ffi::c_char) -> !;
 }
@@ -2972,8 +2971,8 @@ pub unsafe extern "C" fn action(mut command: command_t) -> phase_codes_t {
                     }
                     32 => return GO_UNKNOWN,
                     33 => return GO_UNKNOWN,
-                    34 => return suspend() as phase_codes_t,
-                    35 => return resume() as phase_codes_t,
+                    34 => return suspend(&mut game) as phase_codes_t,
+                    35 => return resume(&mut game) as phase_codes_t,
                     36 => return fly(command.verb, INTRANSITIVE),
                     37 => return listen(),
                     38 => return reservoir(),

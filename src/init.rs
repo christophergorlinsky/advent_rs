@@ -8,8 +8,8 @@ use super::misc::{drop, set_seed};
 
 /// Set up a new game: seed the random number generator from the clock, place
 /// every object, and count the treasures. Returns the seed used.
-pub fn initialise(game: &mut Game, settings: &Settings) -> i32 {
-    if settings.oldstyle {
+pub fn initialise(game: &mut Game) -> i32 {
+    if game.settings.oldstyle {
         println!("Initialising...");
     }
 
