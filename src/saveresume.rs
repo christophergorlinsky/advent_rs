@@ -317,7 +317,11 @@ fn write_game(w: &mut Writer, game: &Game) {
     w.i32(game.trndex);
     w.i32(game.trnluz);
     w.i32(game.turns);
-    w.0.extend(game.zzword.iter().map(|&c| c as u8));
+    // zzword is a NUL-padded char[TOKLEN + 1].
+    let mut zzword = [0u8; TOKLEN + 1];
+    let len = game.zzword.len().min(TOKLEN);
+    zzword[..len].copy_from_slice(&game.zzword.as_bytes()[..len]);
+    w.0.extend(zzword);
     w.0.extend([0, 0]); // padding to align the arrays
     w.i32s(&game.abbrev);
     w.i32s(&game.atloc);
@@ -380,7 +384,9 @@ fn read_game(r: &mut Reader) -> Option<Game> {
     game.trndex = r.i32();
     game.trnluz = r.i32();
     game.turns = r.i32();
-    game.zzword = r.bytes::<{ TOKLEN + 1 }>().map(|b| b as std::ffi::c_char);
+    let zzword = r.bytes::<{ TOKLEN + 1 }>();
+    let len = zzword.iter().position(|&b| b == 0).unwrap_or(zzword.len());
+    game.zzword = String::from_utf8_lossy(&zzword[..len]).into_owned();
     r.bytes::<2>(); // padding
     r.i32s(&mut game.abbrev);
     r.i32s(&mut game.atloc);

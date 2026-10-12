@@ -373,7 +373,7 @@ pub struct Game {
     /// Counts commands given (ignores yes/no).
     pub turns: Turn,
     /// Randomly generated magic word from bird.
-    pub zzword: [std::ffi::c_char; TOKLEN + 1],
+    pub zzword: String,
     /// Has location been seen?
     pub abbrev: [i32; NLOCATIONS as usize + 1],
     /// Head of object linked list per location.
@@ -444,7 +444,7 @@ impl Game {
             trndex: 0,
             trnluz: 0,
             turns: 0,
-            zzword: [0; TOKLEN + 1],
+            zzword: String::new(),
             abbrev: [0; NLOCATIONS as usize + 1],
             atloc: [0; NLOCATIONS as usize + 1],
             dseen: [false; NDWARVES + 1],

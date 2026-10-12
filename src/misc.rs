@@ -306,13 +306,7 @@ fn get_vocab_metadata(game: &Game, word: &str) -> (Vocab, WordType) {
         return (id, WordType::Action);
     }
     // Check for the reservoir magic word.
-    let zzword: Vec<u8> = game
-        .zzword
-        .iter()
-        .take_while(|&&c| c != 0)
-        .map(|&c| c as u8)
-        .collect();
-    if word.as_bytes().eq_ignore_ascii_case(&zzword) {
+    if word.eq_ignore_ascii_case(&game.zzword) {
         return (PART, WordType::Action);
     }
     // Check words that are actually numbers.
@@ -520,12 +514,12 @@ pub fn set_seed(game: &mut Game, seedval: i32) {
     if game.lcg_x < 0 {
         game.lcg_x += LCG_M as i32;
     }
-    for i in 0..TOKLEN {
-        game.zzword[i] = (b'A' + randrange(game, 26) as u8) as std::ffi::c_char;
-    }
+    let mut zzword: String = (0..TOKLEN)
+        .map(|_| char::from(b'A' + randrange(game, 26) as u8))
+        .collect();
     // Force the second character to an apostrophe.
-    game.zzword[1] = b'\'' as std::ffi::c_char;
-    game.zzword[TOKLEN] = 0;
+    zzword.replace_range(1..2, "'");
+    game.zzword = zzword;
 }
 
 /// Return the LCG's current value, and then iterate it.
