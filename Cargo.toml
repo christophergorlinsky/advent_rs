@@ -11,11 +11,9 @@ autobins = false
 
 [lib]
 name = "advent_rs"
-path = "lib.rs"
-crate-type = ["staticlib", "rlib"]
+path = "src/lib.rs"
+
 [[bin]]
 path = "src/main.rs"
 name = "main"
-[dependencies]
-c2rust-bitfields = "0.22.1"
 

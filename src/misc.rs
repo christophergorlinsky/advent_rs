@@ -108,14 +108,7 @@ pub fn pspeak(game: &Game, obj: Obj, mode: SpeakType, blank: bool, skip: i32) {
 }
 
 /// Like `pspeak`, filling the message's specifiers from `args`.
-pub fn pspeak_with(
-    game: &Game,
-    obj: Obj,
-    mode: SpeakType,
-    blank: bool,
-    skip: i32,
-    args: &[Arg],
-) {
+pub fn pspeak_with(game: &Game, obj: Obj, mode: SpeakType, blank: bool, skip: i32, args: &[Arg]) {
     let object = &OBJECTS[obj as usize];
     let msg = match mode {
         SpeakType::Touch => object.inventory,

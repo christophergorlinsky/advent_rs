@@ -11,13 +11,13 @@
 use std::fs::File;
 use std::io::Write;
 
-use advent_rs::src::actions::action;
-use advent_rs::src::advent::*;
-use advent_rs::src::dungeon::*;
-use advent_rs::src::init::initialise;
-use advent_rs::src::misc::*;
-use advent_rs::src::saveresume::restore;
-use advent_rs::src::score::terminate;
+use advent_rs::actions::action;
+use advent_rs::advent::*;
+use advent_rs::dungeon::*;
+use advent_rs::init::initialise;
+use advent_rs::misc::*;
+use advent_rs::saveresume::restore;
+use advent_rs::score::terminate;
 
 /// Command-line options.
 struct Options {
@@ -58,7 +58,11 @@ fn parse_options() -> Options {
                 'l' | 'r' => {
                     // The argument is the rest of this word, or the next one.
                     let rest = &flags[i + 1..];
-                    let value = if rest.is_empty() { args.next() } else { Some(rest.to_string()) };
+                    let value = if rest.is_empty() {
+                        args.next()
+                    } else {
+                        Some(rest.to_string())
+                    };
                     let Some(value) = value else {
                         eprintln!("{program}: option requires an argument -- '{flag}'");
                         usage(&program);
@@ -144,7 +148,7 @@ fn checkhints(game: &mut Game) {
     if CONDITIONS[game.loc as usize] < game.conds {
         return;
     }
-    for hint in 0..NHINTS {
+    for (hint, info) in HINTS.iter().enumerate() {
         if game.hinted[hint] {
             continue;
         }
@@ -155,7 +159,7 @@ fn checkhints(game: &mut Game) {
 
         // Come here if they've been long enough at the required location(s)
         // for some unused hint.
-        if game.hintlc[hint] < HINTS[hint].turns {
+        if game.hintlc[hint] < info.turns {
             continue;
         }
         match hint {
@@ -239,18 +243,18 @@ fn checkhints(game: &mut Game) {
         game.hintlc[hint] = 0;
         if !yes(
             game,
-            Some(HINTS[hint].question),
+            Some(info.question),
             ARBITRARY_MESSAGES[NO_MESSAGE as usize],
             ARBITRARY_MESSAGES[OK_MAN as usize],
         ) {
             return;
         }
-        let penalty = HINTS[hint].penalty;
+        let penalty = info.penalty;
         rspeak_with(game, HINT_COST, &[penalty.into(), penalty.into()]);
         game.hinted[hint] = yes(
             game,
             ARBITRARY_MESSAGES[WANT_HINT as usize],
-            Some(HINTS[hint].hint),
+            Some(info.hint),
             ARBITRARY_MESSAGES[OK_MAN as usize],
         );
         if game.hinted[hint] && game.limit > WARNTIME {
@@ -270,7 +274,8 @@ fn nothing_here_or_recently(game: &Game) -> bool {
 /// easy for the pirate to take it from them.
 fn pyramid_protected(game: &Game, treasure: Obj) -> bool {
     treasure == PYRAMID
-        && (game.loc == OBJECTS[PYRAMID as usize].plac || game.loc == OBJECTS[EMERALD as usize].plac)
+        && (game.loc == OBJECTS[PYRAMID as usize].plac
+            || game.loc == OBJECTS[EMERALD as usize].plac)
 }
 
 /// Handle the pirate, if dwarf `i` is the pirate and has spotted the
@@ -379,8 +384,7 @@ fn dwarfmove(game: &mut Game) -> bool {
     // dwarves. If any of the survivors is at game.loc, replace them with
     // the alternate.
     if game.dflag == 1 {
-        if !indeep(game.loc)
-            || (pct(game, 95) && (!cndbit(game.loc, COND_NOBACK) || pct(game, 85)))
+        if !indeep(game.loc) || (pct(game, 95) && (!cndbit(game.loc, COND_NOBACK) || pct(game, 85)))
         {
             return true;
         }
@@ -479,7 +483,11 @@ fn dwarfmove(game: &mut Game) -> bool {
     if game.dtotal == 0 {
         return true;
     }
-    let msg = if game.dtotal == 1 { DWARF_SINGLE } else { DWARF_PACK };
+    let msg = if game.dtotal == 1 {
+        DWARF_SINGLE
+    } else {
+        DWARF_PACK
+    };
     rspeak_with(game, msg, &[game.dtotal.into()]);
     if attack == 0 {
         return true;
@@ -767,7 +775,11 @@ fn playermove(game: &mut Game, mut motion: Vocab) {
                     // "useless" entries going through the passage, which can
                     // never be used for actual motion, but can be spotted by
                     // "go back".
-                    game.newloc = if game.loc == LOC_PLOVER { LOC_ALCOVE } else { LOC_PLOVER };
+                    game.newloc = if game.loc == LOC_PLOVER {
+                        LOC_ALCOVE
+                    } else {
+                        LOC_PLOVER
+                    };
                     if game.holdng > 1 || (game.holdng == 1 && !game.toting(EMERALD)) {
                         game.newloc = game.loc;
                         rspeak(game, MUST_DROP);
@@ -841,10 +853,7 @@ fn lampcheck(game: &mut Game) {
     // the lamp dying. Even after it goes out, the player can explore outside
     // for a while if desired.
     if game.limit <= WARNTIME {
-        if game.here(BATTERY)
-            && game.prop[BATTERY as usize] == FRESH_BATTERIES
-            && game.here(LAMP)
-        {
+        if game.here(BATTERY) && game.prop[BATTERY as usize] == FRESH_BATTERIES && game.here(LAMP) {
             rspeak(game, REPLACE_BATTERIES);
             game.prop[BATTERY as usize] = DEAD_BATTERIES;
             game.limit += BATTERYLIFE;
@@ -1073,7 +1082,11 @@ fn preprocess_command(game: &mut Game, command: &mut Command) -> bool {
         && command.word[0].id == ENTER
         && (command.word[1].id == STREAM || command.word[1].id == WATER)
     {
-        let msg = if liqloc(game.loc) == WATER { FEET_WET } else { WHERE_QUERY };
+        let msg = if liqloc(game.loc) == WATER {
+            FEET_WET
+        } else {
+            WHERE_QUERY
+        };
         rspeak(game, msg);
         return false;
     }
@@ -1245,7 +1258,9 @@ fn do_command(game: &mut Game, command: &mut Command) -> bool {
                         rspeak(game, W_IS_WEST);
                     }
                 }
-                if command.word[0].raw.eq_ignore_ascii_case("go") && command.word[1].id != WORD_EMPTY {
+                if command.word[0].raw.eq_ignore_ascii_case("go")
+                    && command.word[1].id != WORD_EMPTY
+                {
                     game.igo += 1;
                     if game.igo == 10 {
                         rspeak(game, GO_UNNEEDED);

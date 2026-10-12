@@ -19,8 +19,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::advent::*;
 use super::dungeon::*;
-use super::misc::{rspeak, rspeak_with, yes};
 use super::misc::read_line;
+use super::misc::{rspeak, rspeak_with, yes};
 
 /// Bump on save format change.
 ///
@@ -219,7 +219,10 @@ pub fn is_valid(valgame: &Game) -> bool {
 
     // Check that values in linked lists for objects in locations are inside
     // bounds.
-    let objs_ok = |objs: &[Obj]| objs.iter().all(|obj| (NO_OBJECT..=NOBJECTS * 2).contains(obj));
+    let objs_ok = |objs: &[Obj]| {
+        objs.iter()
+            .all(|obj| (NO_OBJECT..=NOBJECTS * 2).contains(obj))
+    };
     objs_ok(&valgame.atloc) && objs_ok(&valgame.link)
 }
 

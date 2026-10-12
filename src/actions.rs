@@ -29,10 +29,16 @@ fn attack(game: &mut Game, command: &Command) -> PhaseCode {
         };
         target(DWARF, atdwrf(game, game.loc) > 0);
         target(SNAKE, game.here(SNAKE));
-        target(DRAGON, game.at(DRAGON) && game.prop[DRAGON as usize] == DRAGON_BARS);
+        target(
+            DRAGON,
+            game.at(DRAGON) && game.prop[DRAGON as usize] == DRAGON_BARS,
+        );
         target(TROLL, game.at(TROLL));
         target(OGRE, game.at(OGRE));
-        target(BEAR, game.here(BEAR) && game.prop[BEAR as usize] == UNTAMED_BEAR);
+        target(
+            BEAR,
+            game.here(BEAR) && game.prop[BEAR as usize] == UNTAMED_BEAR,
+        );
         // Check for low-priority targets.
         if obj == INTRANSITIVE {
             let mut target = |candidate: Obj, present: bool| {
@@ -128,7 +134,14 @@ fn attack(game: &mut Game, command: &Command) -> PhaseCode {
                 game.dseen[i] = false;
             }
         }
-        rspeak(game, if dwarves > 1 { OGRE_PANIC1 } else { OGRE_PANIC2 });
+        rspeak(
+            game,
+            if dwarves > 1 {
+                OGRE_PANIC1
+            } else {
+                OGRE_PANIC2
+            },
+        );
         return PhaseCode::ClearObj;
     }
 
@@ -309,10 +322,7 @@ fn vcarry(game: &mut Game, verb: Verb, mut obj: Obj) -> PhaseCode {
         return PhaseCode::ClearObj;
     }
 
-    if obj == BIRD
-        && game.prop[BIRD as usize] != BIRD_CAGED
-        && game.stashed(BIRD) != BIRD_CAGED
-    {
+    if obj == BIRD && game.prop[BIRD as usize] != BIRD_CAGED && game.stashed(BIRD) != BIRD_CAGED {
         if game.prop[BIRD as usize] == BIRD_FOREST_UNCAGED {
             destroy(game, BIRD);
             rspeak(game, BIRD_CRAP);
@@ -467,7 +477,11 @@ fn discard(game: &mut Game, verb: Verb, mut obj: Obj) -> PhaseCode {
     }
 
     if obj == VASE && game.loc != OBJECTS[PILLOW as usize].plac {
-        let state = if game.at(PILLOW) { VASE_WHOLE } else { VASE_DROPPED };
+        let state = if game.at(PILLOW) {
+            VASE_WHOLE
+        } else {
+            VASE_DROPPED
+        };
         state_change(game, VASE, state);
         if game.prop[VASE as usize] != VASE_WHOLE {
             game.fixed[VASE as usize] = IS_FIXED;
@@ -718,7 +732,11 @@ fn fill(game: &mut Game, verb: Verb, obj: Obj) -> PhaseCode {
         return PhaseCode::ClearObj;
     }
 
-    let state = if liqloc(game.loc) == OIL { OIL_BOTTLE } else { WATER_BOTTLE };
+    let state = if liqloc(game.loc) == OIL {
+        OIL_BOTTLE
+    } else {
+        WATER_BOTTLE
+    };
     state_change(game, BOTTLE, state);
     if game.toting(BOTTLE) {
         let liquid = game.liquid();
@@ -876,7 +894,14 @@ fn listen(game: &mut Game) -> PhaseCode {
         if obj == BIRD {
             state += 3 * i32::from(game.blooded);
         }
-        pspeak_with(game, obj, SpeakType::Hear, true, state, &[game.zzword.as_str().into()]);
+        pspeak_with(
+            game,
+            obj,
+            SpeakType::Hear,
+            true,
+            state,
+            &[game.zzword.as_str().into()],
+        );
         rspeak(game, NO_MESSAGE);
         if obj == BIRD && state == BIRD_ENDSTATE {
             destroy(game, BIRD);
@@ -930,7 +955,11 @@ fn lock(game: &mut Game, verb: Verb, mut obj: Obj) -> PhaseCode {
                 }
                 game.panic = true;
             } else {
-                let state = if verb == LOCK { GRATE_CLOSED } else { GRATE_OPEN };
+                let state = if verb == LOCK {
+                    GRATE_CLOSED
+                } else {
+                    GRATE_OPEN
+                };
                 state_change(game, GRATE, state);
             }
         }
@@ -1002,7 +1031,11 @@ fn pour(game: &mut Game, verb: Verb, mut obj: Obj) -> PhaseCode {
         return PhaseCode::ClearObj;
     }
     if game.at(DOOR) {
-        let state = if obj == OIL { DOOR_UNRUSTED } else { DOOR_RUSTED };
+        let state = if obj == OIL {
+            DOOR_UNRUSTED
+        } else {
+            DOOR_RUSTED
+        };
         state_change(game, DOOR, state);
         return PhaseCode::ClearObj;
     }
@@ -1040,9 +1073,7 @@ fn read(game: &mut Game, command: &Command) -> PhaseCode {
         // as a value above NOBJECTS.
         obj = NO_OBJECT;
         for i in 1..=NOBJECTS {
-            if game.here(i)
-                && OBJECTS[i as usize].texts[0].is_some()
-                && game.prop[i as usize] >= 0
+            if game.here(i) && OBJECTS[i as usize].texts[0].is_some() && game.prop[i as usize] >= 0
             {
                 obj = obj * NOBJECTS + i;
             }
@@ -1061,8 +1092,7 @@ fn read(game: &mut Game, command: &Command) -> PhaseCode {
             ARBITRARY_MESSAGES[WAYOUT_CLUE as usize],
             ARBITRARY_MESSAGES[OK_MAN as usize],
         );
-    } else if OBJECTS[obj as usize].texts[0].is_none()
-        || game.prop[obj as usize] == STATE_NOTFOUND
+    } else if OBJECTS[obj as usize].texts[0].is_none() || game.prop[obj as usize] == STATE_NOTFOUND
     {
         speak_action(game, command.verb);
     } else {
@@ -1193,7 +1223,11 @@ fn throw(game: &mut Game, command: &Command) -> PhaseCode {
     game.dseen[i] = false;
     game.dloc[i] = LOC_NOWHERE;
     game.dkill += 1;
-    let msg = if game.dkill == 1 { DWARF_SMOKE } else { KILLED_DWARF };
+    let msg = if game.dkill == 1 {
+        DWARF_SMOKE
+    } else {
+        KILLED_DWARF
+    };
     throw_support(game, msg)
 }
 
@@ -1223,7 +1257,13 @@ fn parse_long(s: &str) -> i64 {
         let digit = i64::from(digit - b'0');
         value = value
             .checked_mul(10)
-            .and_then(|v| if negative { v.checked_sub(digit) } else { v.checked_add(digit) })
+            .and_then(|v| {
+                if negative {
+                    v.checked_sub(digit)
+                } else {
+                    v.checked_add(digit)
+                }
+            })
             .unwrap_or(if negative { i64::MIN } else { i64::MAX });
         if value == i64::MIN || value == i64::MAX {
             break;
@@ -1251,10 +1291,7 @@ fn waste(game: &mut Game, verb: Verb, turns: Turn) -> PhaseCode {
 
 /// Wave. No effect unless waving rod at fissure or at bird.
 fn wave(game: &mut Game, verb: Verb, obj: Obj) -> PhaseCode {
-    if obj != ROD
-        || !game.toting(obj)
-        || (!game.here(BIRD) && (game.closng || !game.at(FISSURE)))
-    {
+    if obj != ROD || !game.toting(obj) || (!game.here(BIRD) && (game.closng || !game.at(FISSURE))) {
         let msg = if !game.toting(obj) && (obj != ROD || !game.toting(ROD2)) {
             ARBITRARY_MESSAGES[ARENT_CARRYING as usize]
         } else {
@@ -1451,8 +1488,7 @@ fn transitive_action(game: &mut Game, command: &Command) -> PhaseCode {
         LIGHT => light(game, verb, obj),
         EXTINGUISH => extinguish(game, verb, obj),
         WAVE => wave(game, verb, obj),
-        TAME | GO | QUIT | SCORE | FEE | FIE | FOE | FOO | FUM | BRIEF | SAVE | RESUME
-        | LISTEN => {
+        TAME | GO | QUIT | SCORE | FEE | FIE | FOE | FOO | FUM | BRIEF | SAVE | RESUME | LISTEN => {
             speak_action(game, verb);
             PhaseCode::ClearObj
         }

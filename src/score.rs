@@ -117,7 +117,12 @@ pub fn score(game: &Game, mode: Termination) -> Score {
         rspeak_with(
             game,
             GARNERED_POINTS,
-            &[points.into(), max.into(), game.turns.into(), game.turns.into()],
+            &[
+                points.into(),
+                max.into(),
+                game.turns.into(),
+                game.turns.into(),
+            ],
         );
     }
 
@@ -137,7 +142,12 @@ pub fn terminate(game: &Game, mode: Termination) -> ! {
     rspeak_with(
         game,
         TOTAL_SCORE,
-        &[points.into(), max.into(), game.turns.into(), game.turns.into()],
+        &[
+            points.into(),
+            max.into(),
+            game.turns.into(),
+            game.turns.into(),
+        ],
     );
 
     let rank = CLASSES[1..=NCLASSES]

@@ -498,8 +498,7 @@ impl Game {
 
     /// True if the player's location is dark.
     pub fn dark(&self) -> bool {
-        !cndbit(self.loc, COND_LIT)
-            && (self.prop[LAMP as usize] == LAMP_DARK || !self.here(LAMP))
+        !cndbit(self.loc, COND_LIT) && (self.prop[LAMP as usize] == LAMP_DARK || !self.here(LAMP))
     }
 
     /// The state of `obj` mapped to a negative range, where the object
