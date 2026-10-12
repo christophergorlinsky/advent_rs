@@ -95,6 +95,150 @@ pub enum Termination {
     ScoreGame,
 }
 
+/// Which of an object's message lists `pspeak` draws from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpeakType {
+    /// The inventory line: what you can touch.
+    Touch,
+    /// The full description for the state the object is in.
+    Look,
+    /// The sound for the state the object is in.
+    Hear,
+    /// Text on the object.
+    Study,
+    /// The message for changing into a state.
+    Change,
+}
+
+/// Internal errors that should never happen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BugType {
+    SpecialTravel500GtLGt300ExceedsGotoList,
+    VocabularyTypeNOver1000NotBetween0And3,
+    IntransitiveActionVerbExceedsGotoList,
+    TransitiveActionVerbExceedsGotoList,
+    ConditionalTravelEntryWithNoAlteration,
+    LocationHasNoTravelEntries,
+    HintNumberExceedsGotoList,
+    SpeechpartNotTransitiveOrIntransitiveOrUnknown,
+    ActionReturnedPhaseCodeBeyondEndOfSwitch,
+}
+
+impl BugType {
+    /// The name the C version reported this bug under.
+    pub fn name(self) -> &'static str {
+        match self {
+            BugType::SpecialTravel500GtLGt300ExceedsGotoList => {
+                "SPECIAL_TRAVEL_500_GT_L_GT_300_EXCEEDS_GOTO_LIST"
+            }
+            BugType::VocabularyTypeNOver1000NotBetween0And3 => {
+                "VOCABULARY_TYPE_N_OVER_1000_NOT_BETWEEN_0_AND_3"
+            }
+            BugType::IntransitiveActionVerbExceedsGotoList => {
+                "INTRANSITIVE_ACTION_VERB_EXCEEDS_GOTO_LIST"
+            }
+            BugType::TransitiveActionVerbExceedsGotoList => {
+                "TRANSITIVE_ACTION_VERB_EXCEEDS_GOTO_LIST"
+            }
+            BugType::ConditionalTravelEntryWithNoAlteration => {
+                "CONDITIONAL_TRAVEL_ENTRY_WITH_NO_ALTERATION"
+            }
+            BugType::LocationHasNoTravelEntries => "LOCATION_HAS_NO_TRAVEL_ENTRIES",
+            BugType::HintNumberExceedsGotoList => "HINT_NUMBER_EXCEEDS_GOTO_LIST",
+            BugType::SpeechpartNotTransitiveOrIntransitiveOrUnknown => {
+                "SPEECHPART_NOT_TRANSITIVE_OR_INTRANSITIVE_OR_UNKNOWN"
+            }
+            BugType::ActionReturnedPhaseCodeBeyondEndOfSwitch => {
+                "ACTION_RETURNED_PHASE_CODE_BEYOND_END_OF_SWITCH"
+            }
+        }
+    }
+}
+
+/// Whether a command's verb takes an object.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpeechPart {
+    Unknown,
+    Intransitive,
+    Transitive,
+}
+
+/// Which vocabulary a word was found in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WordType {
+    NoWordType,
+    Motion,
+    Object,
+    Action,
+    Numeric,
+}
+
+/// How far a command has got through parsing and execution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandState {
+    Empty,
+    Raw,
+    Tokenized,
+    Given,
+    Preprocessed,
+    Processing,
+    Executed,
+}
+
+/// One word of a command, as typed and as looked up.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandWord {
+    pub raw: String,
+    pub id: Vocab,
+    pub kind: WordType,
+}
+
+impl CommandWord {
+    /// An empty command word.
+    pub const fn new() -> Self {
+        CommandWord {
+            raw: String::new(),
+            id: WORD_EMPTY,
+            kind: WordType::NoWordType,
+        }
+    }
+}
+
+impl Default for CommandWord {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// A player command of up to two words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Command {
+    pub part: SpeechPart,
+    pub word: [CommandWord; 2],
+    pub verb: Verb,
+    pub obj: Obj,
+    pub state: CommandState,
+}
+
+impl Command {
+    /// An empty command.
+    pub const fn new() -> Self {
+        Command {
+            part: SpeechPart::Unknown,
+            word: [CommandWord::new(), CommandWord::new()],
+            verb: ACT_NULL,
+            obj: NO_OBJECT,
+            state: CommandState::Empty,
+        }
+    }
+}
+
+impl Default for Command {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// True if location `loc` has condition bit `bit` set.
 pub fn cndbit(loc: Loc, bit: i32) -> bool {
     CONDITIONS[loc as usize] & (1 << bit) != 0

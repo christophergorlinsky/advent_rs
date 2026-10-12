@@ -2,7 +2,7 @@
 
 use super::advent::*;
 use super::dungeon_bridge::*;
-use super::misc::converted::{rspeak, rspeak_with, speak};
+use super::misc::{rspeak, rspeak_with, speak};
 
 /// A score and the maximum possible score it is out of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

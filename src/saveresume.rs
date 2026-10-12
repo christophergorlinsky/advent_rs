@@ -19,8 +19,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::advent::*;
 use super::dungeon_bridge::*;
-use super::misc::converted::{rspeak, rspeak_with, yes};
-use super::misc::read_line_libedit;
+use super::misc::{rspeak, rspeak_with, yes};
+use super::misc::read_line;
 
 /// Bump on save format change.
 ///
@@ -65,7 +65,7 @@ pub fn suspend(game: &mut Game) -> PhaseCode {
     game.saved += 5;
 
     let mut file = loop {
-        let Some(name) = read_line_libedit("\nFile name: ") else {
+        let Some(name) = read_line("\nFile name: ") else {
             return PhaseCode::Top;
         };
         match File::create(&name) {
@@ -96,7 +96,7 @@ pub fn resume(game: &mut Game) -> PhaseCode {
     }
 
     let file = loop {
-        let Some(name) = read_line_libedit("\nFile name: ") else {
+        let Some(name) = read_line("\nFile name: ") else {
             return PhaseCode::Top;
         };
         match File::open(&name) {
