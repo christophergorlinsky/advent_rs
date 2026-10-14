@@ -16,9 +16,7 @@ pub fn initialise(game: &mut Game) -> i32 {
     let seedval = clock_seed();
     set_seed(game, seedval);
 
-    for obj in 1..=NOBJECTS {
-        game.place[obj as usize] = LOC_NOWHERE;
-    }
+    game.place[1..].fill(LOC_NOWHERE);
 
     // Set up the game.atloc and game.link arrays. drop() prefixes new
     // objects onto the lists, and we want things in the other order, so run
@@ -53,6 +51,8 @@ pub fn initialise(game: &mut Game) -> i32 {
         }
     }
 
+    // The lowest hint bit: any location with a hint has a cond at least
+    // this large.
     game.conds = 1 << (COND_HBASE + 1);
 
     seedval
