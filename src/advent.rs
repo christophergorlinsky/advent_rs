@@ -267,8 +267,9 @@ pub fn indeep(loc: Loc) -> bool {
 /// True if `loc` moves the player on without asking for input: its first
 /// travel entry is unconditional.
 pub fn forced(loc: Loc) -> bool {
-    let key = TKEY[loc as usize];
-    LOCATIONS[loc as usize].description.big.is_some() && key != 0 && TRAVEL[key].terminates()
+    loc != LOC_NOWHERE
+        && LOCATIONS[loc as usize].description.big.is_some()
+        && TRAVEL[TKEY[loc as usize]].terminates()
 }
 
 /// The liquid (if any) at `loc`.
@@ -286,6 +287,14 @@ pub fn liqloc(loc: Loc) -> Obj {
 pub fn gstone(obj: Obj) -> bool {
     matches!(obj, EMERALD | RUBY | AMBER | SAPPH)
 }
+
+// Array sizes for per-location, per-object and per-dwarf state. Slot 0 is
+// unused, matching the 1-based numbering of the dungeon tables.
+const LOCATION_SLOTS: usize = NLOCATIONS as usize + 1;
+const OBJECT_SLOTS: usize = NOBJECTS as usize + 1;
+const DWARF_SLOTS: usize = NDWARVES + 1;
+/// Object-list links have one entry per object end: `obj` and `obj + NOBJECTS`.
+const LINK_SLOTS: usize = NOBJECTS as usize * 2 + 1;
 
 /// The complete state of a game in progress.
 ///
@@ -336,16 +345,16 @@ pub struct Game {
     pub dkill: i32,
     /// Total dwarves (including pirate) in loc.
     pub dtotal: i32,
-    /// Progress in saying "FEE FIE FOE FOO".
-    pub foobar: i32,
+    /// Progress in saying "FEE FIE FOE FOO": the last word said in order.
+    pub foobar: Vocab,
     /// Number of objects being carried.
     pub holdng: i32,
     /// Uses of "go" instead of a direction.
     pub igo: i32,
     /// Times "west" was said instead of "w".
     pub iwest: i32,
-    /// Knife location; 0 if none, -1 after caveat.
-    pub knfloc: i32,
+    /// Knife location; LOC_NOWHERE if none, -1 after caveat.
+    pub knfloc: Loc,
     /// Lifetime of lamp.
     pub limit: Turn,
     /// Where player is now.
@@ -374,28 +383,29 @@ pub struct Game {
     pub turns: Turn,
     /// Randomly generated magic word from bird.
     pub zzword: String,
-    /// Has location been seen?
-    pub abbrev: [i32; NLOCATIONS as usize + 1],
+    /// Visits to each location; the long description is shown when this
+    /// is a multiple of `abbnum`.
+    pub abbrev: [i32; LOCATION_SLOTS],
     /// Head of object linked list per location.
-    pub atloc: [Obj; NLOCATIONS as usize + 1],
+    pub atloc: [Obj; LOCATION_SLOTS],
     /// True if dwarf has seen player.
-    pub dseen: [bool; NDWARVES + 1],
+    pub dseen: [bool; DWARF_SLOTS],
     /// Location of dwarves, initially hard-wired in.
-    pub dloc: [Loc; NDWARVES + 1],
+    pub dloc: [Loc; DWARF_SLOTS],
     /// Prior location of each dwarf, initially garbage.
-    pub odloc: [Loc; NDWARVES + 1],
+    pub odloc: [Loc; DWARF_SLOTS],
     /// Fixed location of object (if not IS_FREE).
-    pub fixed: [Loc; NOBJECTS as usize + 1],
+    pub fixed: [Loc; OBJECT_SLOTS],
     /// Object-list links.
-    pub link: [Obj; NOBJECTS as usize * 2 + 1],
+    pub link: [Obj; LINK_SLOTS],
     /// Location of object.
-    pub place: [Loc; NOBJECTS as usize + 1],
+    pub place: [Loc; OBJECT_SLOTS],
     /// hinted[i] is true iff hint i has been used.
     pub hinted: [bool; NHINTS],
     /// hintlc[i] is how long the player has been at a location with cond bit i.
-    pub hintlc: [i32; NHINTS],
+    pub hintlc: [Turn; NHINTS],
     /// Object state array.
-    pub prop: [i32; NOBJECTS as usize + 1],
+    pub prop: [i32; OBJECT_SLOTS],
     /// How the program was invoked; not part of a saved game.
     pub settings: Settings,
 }
@@ -430,14 +440,14 @@ impl Game {
             holdng: 0,
             igo: 0,
             iwest: 0,
-            knfloc: 0,
+            knfloc: LOC_NOWHERE,
             limit: GAMELIMIT,
             loc: LOC_START,
             newloc: LOC_START,
             numdie: 0,
-            oldloc: 0,
-            oldlc2: 0,
-            oldobj: 0,
+            oldloc: LOC_NOWHERE,
+            oldlc2: LOC_NOWHERE,
+            oldobj: NO_OBJECT,
             saved: 0,
             tally: 0,
             thresh: 0,
@@ -445,13 +455,13 @@ impl Game {
             trnluz: 0,
             turns: 0,
             zzword: String::new(),
-            abbrev: [0; NLOCATIONS as usize + 1],
-            atloc: [0; NLOCATIONS as usize + 1],
-            dseen: [false; NDWARVES + 1],
+            abbrev: [0; LOCATION_SLOTS],
+            atloc: [NO_OBJECT; LOCATION_SLOTS],
+            dseen: [false; DWARF_SLOTS],
             // The sixth dwarf is the pirate. He always starts at his chest's
             // eventual location inside the maze.
             dloc: [
-                0,
+                LOC_NOWHERE,
                 LOC_KINGHALL,
                 LOC_WESTBANK,
                 LOC_Y2,
@@ -459,19 +469,17 @@ impl Game {
                 LOC_COMPLEX,
                 LOC_DEADEND12,
             ],
-            odloc: [0; NDWARVES + 1],
-            fixed: [0; NOBJECTS as usize + 1],
-            link: [0; NOBJECTS as usize * 2 + 1],
-            place: [0; NOBJECTS as usize + 1],
+            odloc: [LOC_NOWHERE; DWARF_SLOTS],
+            fixed: [IS_FREE; OBJECT_SLOTS],
+            link: [NO_OBJECT; LINK_SLOTS],
+            place: [LOC_NOWHERE; OBJECT_SLOTS],
             hinted: [false; NHINTS],
             hintlc: [0; NHINTS],
-            prop: [0; NOBJECTS as usize + 1],
+            prop: [STATE_FOUND; OBJECT_SLOTS],
             settings: Settings::new(),
         }
     }
-}
 
-impl Game {
     /// True if the player is carrying `obj`.
     pub fn toting(&self, obj: Obj) -> bool {
         self.place[obj as usize] == CARRIED
@@ -518,12 +526,16 @@ impl Default for Game {
 /// Application settings: not part of the game state proper, and not saved.
 #[derive(Debug)]
 pub struct Settings {
+    /// Log file recording the seed and the player's input, if any.
     pub logfp: Option<File>,
+    /// Emulate the original game's behaviour more closely.
     pub oldstyle: bool,
+    /// Whether to show a "> " prompt before reading input.
     pub prompt: bool,
 }
 
 impl Settings {
+    /// The settings used when no command-line options are given.
     pub const fn new() -> Self {
         Settings {
             logfp: None,
