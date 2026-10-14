@@ -11,38 +11,49 @@ pub type Vocab = i32;
 /// Index into the actions table.
 pub type Verb = i32;
 
+/// The short and long descriptions of a location.
 #[derive(Debug, Clone, Copy)]
 pub struct Descriptions {
     pub small: Option<&'static str>,
     pub big: Option<&'static str>,
 }
 
+/// A location in the cave.
 #[derive(Debug, Clone, Copy)]
 pub struct Location {
     pub description: Descriptions,
+    /// Message heard when listening here, or `SILENT`.
     pub sound: Vocab,
+    /// True if the sound drowns out any object sounds.
     pub loud: bool,
 }
 
+/// An object, with its initial placement and its state-dependent messages.
 #[derive(Debug, Clone, Copy)]
 pub struct Object {
     pub words: &'static [&'static str],
     pub inventory: Option<&'static str>,
+    /// Initial location.
     pub plac: Loc,
+    /// Second location for objects in two places, `IS_FIXED` (-1) for
+    /// immovable objects at `plac`, or 0 for portable objects.
     pub fixd: Loc,
     pub is_treasure: bool,
+    /// The following message lists are indexed by object state.
     pub descriptions: &'static [Option<&'static str>],
     pub sounds: &'static [Option<&'static str>],
     pub texts: &'static [Option<&'static str>],
     pub changes: &'static [Option<&'static str>],
 }
 
+/// The reincarnation offer and acceptance message for one death.
 #[derive(Debug, Clone, Copy)]
 pub struct Obituary {
     pub query: &'static str,
     pub yes_response: &'static str,
 }
 
+/// A turn count past which the player loses points.
 #[derive(Debug, Clone, Copy)]
 pub struct TurnThreshold {
     pub threshold: i32,
@@ -50,49 +61,67 @@ pub struct TurnThreshold {
     pub message: &'static str,
 }
 
+/// A score rank: the message for scores up to `threshold`.
 #[derive(Debug, Clone, Copy)]
 pub struct Class {
     pub threshold: i32,
     pub message: Option<&'static str>,
 }
 
+/// A hint offered after lingering `turns` turns in a matching location.
 #[derive(Debug, Clone, Copy)]
 pub struct Hint {
     pub number: i32,
     pub turns: i32,
+    /// Points deducted for taking the hint.
     pub penalty: i32,
     pub question: &'static str,
     pub hint: &'static str,
 }
 
+/// A motion verb's vocabulary.
 #[derive(Debug, Clone, Copy)]
 pub struct Motion {
     pub words: &'static [&'static str],
 }
 
+/// An action verb's vocabulary and default response.
 #[derive(Debug, Clone, Copy)]
 pub struct Action {
     pub words: &'static [&'static str],
     pub message: Option<&'static str>,
+    /// True if the verb just prints `message` and does nothing else.
     pub noaction: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+/// The condition guarding a travel entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CondType {
+    /// Unconditional, or a percent chance in `condarg1` (if nonzero).
     Goto,
+    /// Percent chance in `condarg1`.
     Pct,
+    /// Must be carrying object `condarg1`.
     Carry,
+    /// Must be carrying or next to object `condarg1`.
     With,
+    /// Object `condarg1` must not be in state `condarg2`.
     Not,
 }
 
+/// What a travel entry does when taken.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DestType {
+    /// Move to location `destval`.
     Goto,
+    /// Run special travel routine `destval`.
     Special,
+    /// Print message `destval` and stay put.
     Speak,
 }
 
+/// One rule in the travel table. The rules for a location run from
+/// `TRAVEL[TKEY[loc]]` up to and including the entry with `stop` set.
 #[derive(Debug, Clone, Copy)]
 pub struct TravelOp {
     pub motion: Vocab,
@@ -101,17 +130,20 @@ pub struct TravelOp {
     pub condarg2: i32,
     pub desttype: DestType,
     pub destval: i32,
+    /// Dwarves may not take this route.
     pub nodwarves: bool,
+    /// Last entry for this location.
     pub stop: bool,
 }
 
 impl TravelOp {
-    /// True if this entry is an unconditional forced move.
+    /// True if this is a forced-motion entry, which matches any motion.
     pub fn terminates(&self) -> bool {
-        self.motion == 1
+        self.motion == HERE
     }
 }
 
+/// In oldstyle mode, single letters that are not taken as abbreviations.
 pub const IGNORE: &str = "LXGZI";
 
 /// no sound
@@ -161,6 +193,7 @@ pub const NLOCATIONS: Loc = 184;
 pub const NOBJECTS: Obj = 69;
 pub const NHINTS: usize = 10;
 pub const NCLASSES: usize = 10;
+/// Number of reincarnations offered (the length of `OBITUARIES`).
 pub const NDEATHS: i32 = 3;
 pub const NTHRESHOLDS: usize = 4;
 pub const NMOTIONS: usize = 76;
@@ -1107,7 +1140,7 @@ pub static ARBITRARY_MESSAGES: [Option<&str>; 209] = [
     Some("This command requires a numeric argument."),
 ];
 
-pub static CLASSES: [Class; 11] = [
+pub static CLASSES: [Class; NCLASSES + 1] = [
     Class {
         threshold: 0,
         message: None,
@@ -1154,7 +1187,7 @@ pub static CLASSES: [Class; 11] = [
     },
 ];
 
-pub static TURN_THRESHOLDS: [TurnThreshold; 4] = [
+pub static TURN_THRESHOLDS: [TurnThreshold; NTHRESHOLDS] = [
     TurnThreshold {
         threshold: 350,
         point_loss: 2,
@@ -1177,7 +1210,7 @@ pub static TURN_THRESHOLDS: [TurnThreshold; 4] = [
     },
 ];
 
-pub static LOCATIONS: [Location; 185] = [
+pub static LOCATIONS: [Location; NLOCATIONS as usize + 1] = [
     Location {
         description: Descriptions {
             small: None,
@@ -2660,7 +2693,7 @@ pub static LOCATIONS: [Location; 185] = [
     },
 ];
 
-pub static OBJECTS: [Object; 70] = [
+pub static OBJECTS: [Object; NOBJECTS as usize + 1] = [
     Object {
         words: &[],
         inventory: None,
@@ -3433,7 +3466,7 @@ pub static OBJECTS: [Object; 70] = [
     },
 ];
 
-pub static OBITUARIES: [Obituary; 3] = [
+pub static OBITUARIES: [Obituary; NDEATHS as usize] = [
     Obituary {
         query: "Oh dear, you seem to have gotten yourself killed.  I might be able to\nhelp you out, but I've never really done this before.  Do you want me\nto try to reincarnate you?",
         yes_response: "All right.  But don't blame me if something goes wr......\n                    --- POOF!! ---\nYou are engulfed in a cloud of orange smoke.  Coughing and gasping,\nyou emerge from the smoke and find....",
@@ -3448,7 +3481,7 @@ pub static OBITUARIES: [Obituary; 3] = [
     },
 ];
 
-pub static HINTS: [Hint; 10] = [
+pub static HINTS: [Hint; NHINTS] = [
     Hint {
         number: 1,
         turns: 4,
@@ -3521,7 +3554,8 @@ pub static HINTS: [Hint; 10] = [
     },
 ];
 
-pub static CONDITIONS: [i32; 185] = [
+/// Condition bits (`1 << COND_*`) for each location.
+pub static CONDITIONS: [i32; NLOCATIONS as usize + 1] = [
     0,
     1 << COND_FLUID | 1 << COND_ABOVE | 1 << COND_LIT,
     (1 << COND_ABOVE | 1 << COND_LIT),
@@ -3709,7 +3743,7 @@ pub static CONDITIONS: [i32; 185] = [
     1 << COND_DEEP,
 ];
 
-pub static MOTIONS: [Motion; 76] = [
+pub static MOTIONS: [Motion; NMOTIONS] = [
     Motion { words: &[] },
     Motion { words: &[] },
     Motion {
@@ -3822,7 +3856,7 @@ pub static MOTIONS: [Motion; 76] = [
     },
 ];
 
-pub static ACTIONS: [Action; 58] = [
+pub static ACTIONS: [Action; NACTIONS] = [
     Action {
         words: &[],
         message: None,
@@ -4115,7 +4149,8 @@ pub static ACTIONS: [Action; 58] = [
     },
 ];
 
-pub static TKEY: [usize; 185] = [
+/// Index of each location's first entry in `TRAVEL`; 0 if it has none.
+pub static TKEY: [usize; NKEYS] = [
     0, 1, 16, 23, 30, 41, 49, 53, 68, 80, 89, 97, 110, 119, 127, 138, 154, 155, 164, 167, 180, 181,
     182, 183, 190, 192, 196, 197, 206, 213, 216, 221, 223, 224, 232, 235, 238, 244, 249, 259, 265,
     266, 274, 279, 282, 286, 292, 294, 296, 298, 300, 304, 308, 314, 317, 319, 323, 325, 331, 333,
@@ -4128,7 +4163,7 @@ pub static TKEY: [usize; 185] = [
     862, 863, 864, 868, 871, 872, 873, 874, 875, 876, 877,
 ];
 
-pub static TRAVEL: [TravelOp; 878] = [
+pub static TRAVEL: [TravelOp; NTRAVEL] = [
     TravelOp {
         motion: 0,
         condtype: CondType::Goto,
