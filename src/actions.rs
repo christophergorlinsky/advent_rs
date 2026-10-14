@@ -11,155 +11,149 @@ fn speak_action(game: &Game, verb: Verb) {
     speak(game, ACTIONS[verb as usize].message);
 }
 
+/// The objects among `candidates` that are flagged as present, in order.
+fn present(candidates: &[(Obj, bool)]) -> Vec<Obj> {
+    candidates
+        .iter()
+        .filter(|&&(_, is_present)| is_present)
+        .map(|&(obj, _)| obj)
+        .collect()
+}
+
 /// Attack. Assume target if unambiguous. "Throw" also links here.
 /// Attackable objects fall into two categories: enemies (snake, dwarf,
 /// etc.) and others (bird, clam, machine). Ambiguous if 2 enemies, or no
 /// enemies but 2 others.
-fn attack(game: &mut Game, command: &Command) -> PhaseCode {
-    let verb = command.verb;
-    let mut obj = command.obj;
-
+fn attack(game: &mut Game, verb: Verb, mut obj: Obj) -> PhaseCode {
     if obj == INTRANSITIVE {
-        let mut changes = 0;
-        let mut target = |candidate: Obj, present: bool| {
-            if present {
-                obj = candidate;
-                changes += 1;
-            }
-        };
-        target(DWARF, atdwrf(game, game.loc) > 0);
-        target(SNAKE, game.here(SNAKE));
-        target(
-            DRAGON,
-            game.at(DRAGON) && game.prop[DRAGON as usize] == DRAGON_BARS,
-        );
-        target(TROLL, game.at(TROLL));
-        target(OGRE, game.at(OGRE));
-        target(
-            BEAR,
-            game.here(BEAR) && game.prop[BEAR as usize] == UNTAMED_BEAR,
-        );
+        let enemies = present(&[
+            (DWARF, atdwrf(game, game.loc) > 0),
+            (SNAKE, game.here(SNAKE)),
+            (
+                DRAGON,
+                game.at(DRAGON) && game.prop[DRAGON as usize] == DRAGON_BARS,
+            ),
+            (TROLL, game.at(TROLL)),
+            (OGRE, game.at(OGRE)),
+            (
+                BEAR,
+                game.here(BEAR) && game.prop[BEAR as usize] == UNTAMED_BEAR,
+            ),
+        ]);
         // Check for low-priority targets.
-        if obj == INTRANSITIVE {
-            let mut target = |candidate: Obj, present: bool| {
-                if present {
-                    obj = candidate;
-                    changes += 1;
-                }
-            };
-            // Can't attack bird or machine by throwing axe.
-            target(BIRD, game.here(BIRD) && verb != THROW);
-            target(VEND, game.here(VEND) && verb != THROW);
-            // Clam and oyster both treated as clam for intransitive case;
-            // no harm done.
-            target(CLAM, game.here(CLAM) || game.here(OYSTER));
-        }
-        if changes >= 2 {
-            return PhaseCode::Unknown;
+        let targets = if enemies.is_empty() {
+            present(&[
+                // Can't attack bird or machine by throwing axe.
+                (BIRD, game.here(BIRD) && verb != THROW),
+                (VEND, game.here(VEND) && verb != THROW),
+                // Clam and oyster both treated as clam for intransitive case;
+                // no harm done.
+                (CLAM, game.here(CLAM) || game.here(OYSTER)),
+            ])
+        } else {
+            enemies
+        };
+        match targets.as_slice() {
+            [] => {}
+            &[target] => obj = target,
+            _ => return PhaseCode::Unknown,
         }
     }
 
-    if obj == BIRD {
-        if game.closed {
-            rspeak(game, UNHAPPY_BIRD);
-        } else {
+    match obj {
+        BIRD if game.closed => rspeak(game, UNHAPPY_BIRD),
+        BIRD => {
             destroy(game, BIRD);
             rspeak(game, BIRD_DEAD);
         }
-        return PhaseCode::ClearObj;
-    }
-    if obj == VEND {
-        let state = if game.prop[VEND as usize] == VEND_BLOCKS {
-            VEND_UNBLOCKS
-        } else {
-            VEND_BLOCKS
-        };
-        state_change(game, VEND, state);
-        return PhaseCode::ClearObj;
-    }
-
-    if obj == BEAR {
-        match game.prop[BEAR as usize] {
+        VEND => {
+            let state = if game.prop[VEND as usize] == VEND_BLOCKS {
+                VEND_UNBLOCKS
+            } else {
+                VEND_BLOCKS
+            };
+            state_change(game, VEND, state);
+        }
+        BEAR => match game.prop[BEAR as usize] {
             UNTAMED_BEAR => rspeak(game, BEAR_HANDS),
             SITTING_BEAR | CONTENTED_BEAR => rspeak(game, BEAR_CONFUSED),
             BEAR_DEAD => rspeak(game, ALREADY_DEAD),
             _ => {}
-        }
-        return PhaseCode::ClearObj;
-    }
-    if obj == DRAGON && game.prop[DRAGON as usize] == DRAGON_BARS {
-        // Fun stuff for dragon. If the player insists on attacking it, win!
-        // Set game.prop to dead, move dragon to central location (still
-        // fixed), move rug there (not fixed), and move the player there,
-        // too. Then do a null motion to get new description.
-        rspeak(game, BARE_HANDS_QUERY);
-        if !silent_yes(game) {
-            speak(game, ARBITRARY_MESSAGES[NASTY_DRAGON as usize]);
-            return PhaseCode::Move;
-        }
-        state_change(game, DRAGON, DRAGON_DEAD);
-        game.prop[RUG as usize] = RUG_FLOOR;
-        // Hardcoding LOC_SECRET5 as the dragon's death location is ugly.
-        // The way it was computed before was worse; it depended on the two
-        // dragon locations being LOC_SECRET4 and LOC_SECRET6 and LOC_SECRET5
-        // being right between them.
-        move_object(game, DRAGON + NOBJECTS, IS_FIXED);
-        move_object(game, RUG + NOBJECTS, IS_FREE);
-        move_object(game, DRAGON, LOC_SECRET5);
-        move_object(game, RUG, LOC_SECRET5);
-        drop(game, BLOOD, LOC_SECRET5);
-        let dragon = &OBJECTS[DRAGON as usize];
-        for i in 1..=NOBJECTS {
-            if game.place[i as usize] == dragon.plac || game.place[i as usize] == dragon.fixd {
-                move_object(game, i, LOC_SECRET5);
-            }
-        }
-        game.loc = LOC_SECRET5;
-        return PhaseCode::Move;
-    }
-
-    if obj == OGRE {
-        rspeak(game, OGRE_DODGE);
-        if atdwrf(game, game.loc) == 0 {
-            return PhaseCode::ClearObj;
-        }
-
-        rspeak(game, KNIFE_THROWN);
-        destroy(game, OGRE);
-        let mut dwarves = 0;
-        for i in 1..PIRATE {
-            if game.dloc[i] == game.loc {
-                dwarves += 1;
-                game.dloc[i] = LOC_LONGWEST;
-                game.dseen[i] = false;
-            }
-        }
-        rspeak(
-            game,
-            if dwarves > 1 {
-                OGRE_PANIC1
-            } else {
-                OGRE_PANIC2
-            },
-        );
-        return PhaseCode::ClearObj;
-    }
-
-    match obj {
+        },
+        DRAGON if game.prop[DRAGON as usize] == DRAGON_BARS => return slay_dragon(game),
+        DRAGON => rspeak(game, ALREADY_DEAD),
+        OGRE => attack_ogre(game),
         INTRANSITIVE => rspeak(game, NO_TARGET),
         CLAM | OYSTER => rspeak(game, SHELL_IMPERVIOUS),
         SNAKE => rspeak(game, SNAKE_WARNING),
-        DWARF => {
-            if game.closed {
-                return PhaseCode::DwarfWake;
-            }
-            rspeak(game, BARE_HANDS_QUERY);
-        }
-        DRAGON => rspeak(game, ALREADY_DEAD),
+        DWARF if game.closed => return PhaseCode::DwarfWake,
+        DWARF => rspeak(game, BARE_HANDS_QUERY),
         TROLL => rspeak(game, ROCKY_TROLL),
         _ => speak_action(game, verb),
     }
     PhaseCode::ClearObj
+}
+
+/// Fun stuff for dragon. If the player insists on attacking it, win! Set
+/// game.prop to dead, move dragon to central location (still fixed), move
+/// rug there (not fixed), and move the player there, too. Then do a null
+/// motion to get new description.
+fn slay_dragon(game: &mut Game) -> PhaseCode {
+    rspeak(game, BARE_HANDS_QUERY);
+    if !silent_yes(game) {
+        rspeak(game, NASTY_DRAGON);
+        return PhaseCode::Move;
+    }
+    state_change(game, DRAGON, DRAGON_DEAD);
+    game.prop[RUG as usize] = RUG_FLOOR;
+    // Hardcoding LOC_SECRET5 as the dragon's death location is ugly.
+    // The way it was computed before was worse; it depended on the two
+    // dragon locations being LOC_SECRET4 and LOC_SECRET6 and LOC_SECRET5
+    // being right between them.
+    move_object(game, DRAGON + NOBJECTS, IS_FIXED);
+    move_object(game, RUG + NOBJECTS, IS_FREE);
+    move_object(game, DRAGON, LOC_SECRET5);
+    move_object(game, RUG, LOC_SECRET5);
+    drop(game, BLOOD, LOC_SECRET5);
+    let dragon = &OBJECTS[DRAGON as usize];
+    for obj in 1..=NOBJECTS {
+        let place = game.place[obj as usize];
+        if place == dragon.plac || place == dragon.fixd {
+            move_object(game, obj, LOC_SECRET5);
+        }
+    }
+    game.loc = LOC_SECRET5;
+    PhaseCode::Move
+}
+
+/// Attack the ogre. It dodges, but any dwarves here kill it and flee.
+fn attack_ogre(game: &mut Game) {
+    rspeak(game, OGRE_DODGE);
+    if atdwrf(game, game.loc) == 0 {
+        return;
+    }
+
+    rspeak(game, KNIFE_THROWN);
+    destroy(game, OGRE);
+    let loc = game.loc;
+    let mut dwarves = 0;
+    let fleeing = game.dloc[1..PIRATE]
+        .iter_mut()
+        .zip(&mut game.dseen[1..PIRATE])
+        .filter(|(dloc, _)| **dloc == loc);
+    for (dloc, dseen) in fleeing {
+        dwarves += 1;
+        *dloc = LOC_LONGWEST;
+        *dseen = false;
+    }
+    rspeak(
+        game,
+        if dwarves > 1 {
+            OGRE_PANIC1
+        } else {
+            OGRE_PANIC2
+        },
+    );
 }
 
 /// FEE FIE FOE FOO (AND FUM). Advance to the next state if given in proper
@@ -167,11 +161,10 @@ fn attack(game: &mut Game, command: &Command) -> PhaseCode {
 /// word we've got. The last word zips the eggs back to the giant room
 /// (unless already there).
 fn bigwords(game: &mut Game, id: Vocab) -> PhaseCode {
-    let in_order = (game.foobar == WORD_EMPTY && id == FEE)
-        || (game.foobar == FEE && id == FIE)
-        || (game.foobar == FIE && id == FOE)
-        || (game.foobar == FOE && id == FOO)
-        || (game.foobar == FOE && id == FUM);
+    let in_order = matches!(
+        (game.foobar, id),
+        (WORD_EMPTY, FEE) | (FEE, FIE) | (FIE, FOE) | (FOE, FOO | FUM)
+    );
     if !in_order {
         if game.loc == LOC_GIANTROOM {
             rspeak(game, START_OVER);
@@ -216,10 +209,10 @@ fn bigwords(game: &mut Game, id: Vocab) -> PhaseCode {
 }
 
 /// Blast. No effect unless you've got dynamite, which is a neat trick!
-fn blast(game: &mut Game) {
+fn blast(game: &mut Game) -> PhaseCode {
     if game.prop[ROD2 as usize] == STATE_NOTFOUND || !game.closed {
         rspeak(game, REQUIRES_DYNAMITE);
-        return;
+        return PhaseCode::ClearObj;
     }
     let (bonus, msg) = if game.here(ROD2) {
         (ScoreBonus::Splatter, SPLATTER_MESSAGE)
@@ -230,7 +223,7 @@ fn blast(game: &mut Game) {
     };
     game.bonus = bonus;
     rspeak(game, msg);
-    terminate(game, Termination::EndGame);
+    terminate(game, Termination::EndGame)
 }
 
 /// Break. Only works for mirror in repository and, of course, the vase.
@@ -268,7 +261,10 @@ fn vcarry(game: &mut Game, verb: Verb, mut obj: Obj) -> PhaseCode {
     if obj == INTRANSITIVE {
         // Carry, no object given yet. OK if only one object present.
         let first = game.atloc[game.loc as usize];
-        if first == NO_OBJECT || game.link[first as usize] != 0 || atdwrf(game, game.loc) > 0 {
+        if first == NO_OBJECT
+            || game.link[first as usize] != NO_OBJECT
+            || atdwrf(game, game.loc) > 0
+        {
             return PhaseCode::Unknown;
         }
         obj = first;
@@ -303,18 +299,18 @@ fn vcarry(game: &mut Game, verb: Verb, mut obj: Obj) -> PhaseCode {
     }
 
     if obj == WATER || obj == OIL {
-        if !game.here(BOTTLE) || game.liquid() != obj {
-            if !game.toting(BOTTLE) {
-                rspeak(game, NO_CONTAINER);
-                return PhaseCode::ClearObj;
-            }
-            if game.prop[BOTTLE as usize] == EMPTY_BOTTLE {
-                return fill(game, verb, BOTTLE);
-            }
+        // Liquids can only be carried in the bottle.
+        if game.here(BOTTLE) && game.liquid() == obj {
+            obj = BOTTLE;
+        } else if !game.toting(BOTTLE) {
+            rspeak(game, NO_CONTAINER);
+            return PhaseCode::ClearObj;
+        } else if game.prop[BOTTLE as usize] == EMPTY_BOTTLE {
+            return fill(game, verb, BOTTLE);
+        } else {
             rspeak(game, BOTTLE_FULL);
             return PhaseCode::ClearObj;
         }
-        obj = BOTTLE;
     }
 
     if game.holdng >= INVLIMIT {
@@ -341,14 +337,15 @@ fn vcarry(game: &mut Game, verb: Verb, mut obj: Obj) -> PhaseCode {
     if (obj == BIRD || obj == CAGE)
         && (game.prop[BIRD as usize] == BIRD_CAGED || game.stashed(BIRD) == BIRD_CAGED)
     {
-        // The expression maps BIRD to CAGE and CAGE to BIRD.
-        carry(game, BIRD + CAGE - obj, game.loc);
+        // Taking the caged bird takes the cage too, and vice versa.
+        let other = if obj == BIRD { CAGE } else { BIRD };
+        carry(game, other, game.loc);
     }
 
     carry(game, obj, game.loc);
 
-    if obj == BOTTLE && game.liquid() != NO_OBJECT {
-        let liquid = game.liquid();
+    let liquid = game.liquid();
+    if obj == BOTTLE && liquid != NO_OBJECT {
         game.place[liquid as usize] = CARRIED;
     }
 
@@ -360,41 +357,38 @@ fn vcarry(game: &mut Game, verb: Verb, mut obj: Obj) -> PhaseCode {
     PhaseCode::ClearObj
 }
 
-/// Do something to the bear's chain.
-fn chain(game: &mut Game, verb: Verb) -> PhaseCode {
-    if verb != LOCK {
-        if game.prop[BEAR as usize] == UNTAMED_BEAR {
-            rspeak(game, BEAR_BLOCKS);
-            return PhaseCode::ClearObj;
-        }
-        if game.prop[CHAIN as usize] == CHAIN_HEAP {
-            rspeak(game, ALREADY_UNLOCKED);
-            return PhaseCode::ClearObj;
-        }
-        game.prop[CHAIN as usize] = CHAIN_HEAP;
-        game.fixed[CHAIN as usize] = IS_FREE;
-        if game.prop[BEAR as usize] != BEAR_DEAD {
-            game.prop[BEAR as usize] = CONTENTED_BEAR;
-        }
-
-        game.fixed[BEAR as usize] = if game.prop[BEAR as usize] == BEAR_DEAD {
-            // Can't be reached until the bear can die in some way other than
-            // a bridge collapse. Left in in case this changes.
-            IS_FIXED
-        } else {
-            IS_FREE
-        };
-        rspeak(game, CHAIN_UNLOCKED);
-        return PhaseCode::ClearObj;
+/// Unlock the chain, freeing the bear unless it's still untamed.
+fn unlock_chain(game: &mut Game) {
+    if game.prop[BEAR as usize] == UNTAMED_BEAR {
+        rspeak(game, BEAR_BLOCKS);
+        return;
     }
+    if game.prop[CHAIN as usize] == CHAIN_HEAP {
+        rspeak(game, ALREADY_UNLOCKED);
+        return;
+    }
+    game.prop[CHAIN as usize] = CHAIN_HEAP;
+    game.fixed[CHAIN as usize] = IS_FREE;
+    if game.prop[BEAR as usize] == BEAR_DEAD {
+        // Can't be reached until the bear can die in some way other than
+        // a bridge collapse. Left in in case this changes.
+        game.fixed[BEAR as usize] = IS_FIXED;
+    } else {
+        game.prop[BEAR as usize] = CONTENTED_BEAR;
+        game.fixed[BEAR as usize] = IS_FREE;
+    }
+    rspeak(game, CHAIN_UNLOCKED);
+}
 
+/// Lock the chain back in place, which only works where it started.
+fn lock_chain(game: &mut Game) {
     if game.prop[CHAIN as usize] != CHAIN_HEAP {
         rspeak(game, ALREADY_LOCKED);
-        return PhaseCode::ClearObj;
+        return;
     }
     if game.loc != OBJECTS[CHAIN as usize].plac {
         rspeak(game, NO_LOCKSITE);
-        return PhaseCode::ClearObj;
+        return;
     }
 
     game.prop[CHAIN as usize] = CHAIN_FIXED;
@@ -405,7 +399,6 @@ fn chain(game: &mut Game, verb: Verb) -> PhaseCode {
     game.fixed[CHAIN as usize] = IS_FIXED;
 
     rspeak(game, CHAIN_LOCKED);
-    PhaseCode::ClearObj
 }
 
 /// Discard object. "Throw" also comes here for most objects. Special cases
@@ -425,25 +418,8 @@ fn discard(game: &mut Game, verb: Verb, mut obj: Obj) -> PhaseCode {
         rspeak(game, GEM_FITS);
         game.prop[obj as usize] = STATE_IN_CAVITY;
         game.prop[CAVITY as usize] = CAVITY_FULL;
-        let rug_hovers = game.prop[RUG as usize] == RUG_HOVER;
-        if game.here(RUG) && ((obj == EMERALD && !rug_hovers) || (obj == RUBY && rug_hovers)) {
-            if obj == RUBY {
-                rspeak(game, RUG_SETTLES);
-            } else if game.toting(RUG) {
-                rspeak(game, RUG_WIGGLES);
-            } else {
-                rspeak(game, RUG_RISES);
-            }
-            if !game.toting(RUG) || obj == RUBY {
-                let state = if rug_hovers { RUG_FLOOR } else { RUG_HOVER };
-                game.prop[RUG as usize] = state;
-                let where_ = if state == RUG_HOVER {
-                    OBJECTS[SAPPH as usize].plac
-                } else {
-                    state
-                };
-                move_object(game, RUG + NOBJECTS, where_);
-            }
+        if game.here(RUG) {
+            gem_charms_rug(game, obj);
         }
         drop(game, obj, game.loc);
         return PhaseCode::ClearObj;
@@ -456,11 +432,11 @@ fn discard(game: &mut Game, verb: Verb, mut obj: Obj) -> PhaseCode {
         return PhaseCode::ClearObj;
     }
 
-    if game.liquid() == obj {
+    let liquid = game.liquid();
+    if liquid == obj {
         obj = BOTTLE;
     }
-    if obj == BOTTLE && game.liquid() != NO_OBJECT {
-        let liquid = game.liquid();
+    if obj == BOTTLE && liquid != NO_OBJECT {
         game.place[liquid as usize] = LOC_NOWHERE;
     }
 
@@ -483,7 +459,7 @@ fn discard(game: &mut Game, verb: Verb, mut obj: Obj) -> PhaseCode {
             VASE_DROPPED
         };
         state_change(game, VASE, state);
-        if game.prop[VASE as usize] != VASE_WHOLE {
+        if state != VASE_WHOLE {
             game.fixed[VASE as usize] = IS_FIXED;
         }
         drop(game, obj, game.loc);
@@ -495,35 +471,61 @@ fn discard(game: &mut Game, verb: Verb, mut obj: Obj) -> PhaseCode {
     }
 
     if obj == BIRD {
-        if game.at(DRAGON) && game.prop[DRAGON as usize] == DRAGON_BARS {
-            rspeak(game, BIRD_BURNT);
-            destroy(game, BIRD);
-            return PhaseCode::ClearObj;
-        }
-        if game.here(SNAKE) {
-            rspeak(game, BIRD_ATTACKS);
-            if game.closed {
-                return PhaseCode::DwarfWake;
-            }
-            destroy(game, SNAKE);
-            // Set game.prop for use by travel options.
-            game.prop[SNAKE as usize] = SNAKE_CHASED;
-        } else {
-            rspeak(game, OK_MAN);
-        }
-
-        game.prop[BIRD as usize] = if forest(game.loc) {
-            BIRD_FOREST_UNCAGED
-        } else {
-            BIRD_UNCAGED
-        };
-        drop(game, obj, game.loc);
-        return PhaseCode::ClearObj;
+        return release_bird(game);
     }
 
     rspeak(game, OK_MAN);
     drop(game, obj, game.loc);
     PhaseCode::ClearObj
+}
+
+/// Let the bird go. It may attack the snake, or be burnt by the dragon.
+fn release_bird(game: &mut Game) -> PhaseCode {
+    if game.at(DRAGON) && game.prop[DRAGON as usize] == DRAGON_BARS {
+        rspeak(game, BIRD_BURNT);
+        destroy(game, BIRD);
+        return PhaseCode::ClearObj;
+    }
+    if game.here(SNAKE) {
+        rspeak(game, BIRD_ATTACKS);
+        if game.closed {
+            return PhaseCode::DwarfWake;
+        }
+        destroy(game, SNAKE);
+        // Set game.prop for use by travel options.
+        game.prop[SNAKE as usize] = SNAKE_CHASED;
+    } else {
+        rspeak(game, OK_MAN);
+    }
+
+    game.prop[BIRD as usize] = if forest(game.loc) {
+        BIRD_FOREST_UNCAGED
+    } else {
+        BIRD_UNCAGED
+    };
+    drop(game, BIRD, game.loc);
+    PhaseCode::ClearObj
+}
+
+/// A gem placed in the cavity near the rug: the emerald makes a resting rug
+/// hover (unless the player is holding it), and the ruby lands a hovering
+/// rug.
+fn gem_charms_rug(game: &mut Game, gem: Obj) {
+    let rug_hovers = game.prop[RUG as usize] == RUG_HOVER;
+    match (gem, rug_hovers) {
+        (RUBY, true) => {
+            rspeak(game, RUG_SETTLES);
+            game.prop[RUG as usize] = RUG_FLOOR;
+            move_object(game, RUG + NOBJECTS, IS_FREE);
+        }
+        (EMERALD, false) if game.toting(RUG) => rspeak(game, RUG_WIGGLES),
+        (EMERALD, false) => {
+            rspeak(game, RUG_RISES);
+            game.prop[RUG as usize] = RUG_HOVER;
+            move_object(game, RUG + NOBJECTS, OBJECTS[SAPPH as usize].plac);
+        }
+        _ => {}
+    }
 }
 
 /// Drink. If no object, assume water and look for it here. If water is in
@@ -562,10 +564,8 @@ fn drink(game: &mut Game, verb: Verb, obj: Obj) -> PhaseCode {
 /// food ok, some things lose appetite, rest are ridiculous.
 fn eat(game: &mut Game, verb: Verb, obj: Obj) -> PhaseCode {
     match obj {
+        INTRANSITIVE if !game.here(FOOD) => return PhaseCode::Unknown,
         INTRANSITIVE | FOOD => {
-            if obj == INTRANSITIVE && !game.here(FOOD) {
-                return PhaseCode::Unknown;
-            }
             destroy(game, FOOD);
             rspeak(game, THANKS_DELICIOUS);
         }
@@ -580,15 +580,18 @@ fn eat(game: &mut Game, verb: Verb, obj: Obj) -> PhaseCode {
 /// Extinguish. Lamp, urn, dragon/volcano (nice try).
 fn extinguish(game: &mut Game, verb: Verb, mut obj: Obj) -> PhaseCode {
     if obj == INTRANSITIVE {
-        if game.here(LAMP) && game.prop[LAMP as usize] == LAMP_BRIGHT {
-            obj = LAMP;
-        }
-        if game.here(URN) && game.prop[URN as usize] == URN_LIT {
-            obj = URN;
-        }
-        if obj == INTRANSITIVE {
+        // The urn takes priority over the lamp.
+        let candidates = present(&[
+            (
+                LAMP,
+                game.here(LAMP) && game.prop[LAMP as usize] == LAMP_BRIGHT,
+            ),
+            (URN, game.here(URN) && game.prop[URN as usize] == URN_LIT),
+        ]);
+        let Some(&last) = candidates.last() else {
             return PhaseCode::Unknown;
-        }
+        };
+        obj = last;
     }
 
     match obj {
@@ -614,51 +617,31 @@ fn extinguish(game: &mut Game, verb: Verb, mut obj: Obj) -> PhaseCode {
 fn feed(game: &mut Game, verb: Verb, obj: Obj) -> PhaseCode {
     match obj {
         BIRD => rspeak(game, BIRD_PINING),
-        DRAGON => {
-            if game.prop[DRAGON as usize] != DRAGON_BARS {
-                rspeak(game, RIDICULOUS_ATTEMPT);
-            } else {
-                rspeak(game, NOTHING_EDIBLE);
-            }
+        DRAGON if game.prop[DRAGON as usize] != DRAGON_BARS => rspeak(game, RIDICULOUS_ATTEMPT),
+        DRAGON => rspeak(game, NOTHING_EDIBLE),
+        SNAKE if !game.closed && game.here(BIRD) => {
+            destroy(game, BIRD);
+            rspeak(game, BIRD_DEVOURED);
         }
-        SNAKE => {
-            if !game.closed && game.here(BIRD) {
-                destroy(game, BIRD);
-                rspeak(game, BIRD_DEVOURED);
-            } else {
-                rspeak(game, NOTHING_EDIBLE);
-            }
-        }
+        SNAKE => rspeak(game, NOTHING_EDIBLE),
         TROLL => rspeak(game, TROLL_VICES),
-        DWARF => {
-            if game.here(FOOD) {
-                game.dflag += 2;
-                rspeak(game, REALLY_MAD);
-            } else {
-                speak_action(game, verb);
-            }
+        DWARF if game.here(FOOD) => {
+            game.dflag += 2;
+            rspeak(game, REALLY_MAD);
         }
         BEAR => match game.prop[BEAR as usize] {
             BEAR_DEAD => rspeak(game, RIDICULOUS_ATTEMPT),
-            UNTAMED_BEAR => {
-                if game.here(FOOD) {
-                    destroy(game, FOOD);
-                    game.fixed[AXE as usize] = IS_FREE;
-                    game.prop[AXE as usize] = AXE_HERE;
-                    state_change(game, BEAR, SITTING_BEAR);
-                } else {
-                    rspeak(game, NOTHING_EDIBLE);
-                }
+            UNTAMED_BEAR if game.here(FOOD) => {
+                destroy(game, FOOD);
+                game.fixed[AXE as usize] = IS_FREE;
+                game.prop[AXE as usize] = AXE_HERE;
+                state_change(game, BEAR, SITTING_BEAR);
             }
+            UNTAMED_BEAR => rspeak(game, NOTHING_EDIBLE),
             _ => speak_action(game, verb),
         },
-        OGRE => {
-            if game.here(FOOD) {
-                rspeak(game, OGRE_FULL);
-            } else {
-                speak_action(game, verb);
-            }
-        }
+        OGRE if game.here(FOOD) => rspeak(game, OGRE_FULL),
+        DWARF | OGRE => speak_action(game, verb),
         _ => rspeak(game, AM_GAME),
     }
     PhaseCode::ClearObj
@@ -667,82 +650,84 @@ fn feed(game: &mut Game, verb: Verb, obj: Obj) -> PhaseCode {
 /// Fill. Bottle or urn must be empty, and liquid available. (Vase is
 /// nasty.)
 fn fill(game: &mut Game, verb: Verb, obj: Obj) -> PhaseCode {
-    if obj == VASE {
-        if liqloc(game.loc) == NO_OBJECT {
-            rspeak(game, FILL_INVALID);
-            return PhaseCode::ClearObj;
-        }
-        if !game.toting(VASE) {
-            rspeak(game, ARENT_CARRYING);
-            return PhaseCode::ClearObj;
-        }
-        rspeak(game, SHATTER_VASE);
-        game.prop[VASE as usize] = VASE_BROKEN;
-        game.fixed[VASE as usize] = IS_FIXED;
-        drop(game, VASE, game.loc);
-        return PhaseCode::ClearObj;
+    match obj {
+        VASE => fill_vase(game),
+        URN => fill_urn(game),
+        INTRANSITIVE if !game.here(BOTTLE) => return PhaseCode::Unknown,
+        INTRANSITIVE | BOTTLE => fill_bottle(game),
+        _ => speak_action(game, verb),
     }
+    PhaseCode::ClearObj
+}
 
-    if obj == URN {
-        if game.prop[URN as usize] != URN_EMPTY {
-            rspeak(game, FULL_URN);
-            return PhaseCode::ClearObj;
-        }
-        if !game.here(BOTTLE) {
-            rspeak(game, FILL_INVALID);
-            return PhaseCode::ClearObj;
-        }
-        let liquid = game.liquid();
-        match liquid {
-            WATER => {
-                game.prop[BOTTLE as usize] = EMPTY_BOTTLE;
-                rspeak(game, WATER_URN);
-            }
-            OIL => {
-                game.prop[URN as usize] = URN_DARK;
-                game.prop[BOTTLE as usize] = EMPTY_BOTTLE;
-                rspeak(game, OIL_URN);
-            }
-            _ => {
-                rspeak(game, FILL_INVALID);
-                return PhaseCode::ClearObj;
-            }
-        }
-        game.place[liquid as usize] = LOC_NOWHERE;
-        return PhaseCode::ClearObj;
+/// Try to fill the vase, which shatters it.
+fn fill_vase(game: &mut Game) {
+    if liqloc(game.loc) == NO_OBJECT {
+        rspeak(game, FILL_INVALID);
+        return;
     }
-    if obj != INTRANSITIVE && obj != BOTTLE {
-        speak_action(game, verb);
-        return PhaseCode::ClearObj;
+    if !game.toting(VASE) {
+        rspeak(game, ARENT_CARRYING);
+        return;
     }
-    if obj == INTRANSITIVE && !game.here(BOTTLE) {
-        return PhaseCode::Unknown;
-    }
+    rspeak(game, SHATTER_VASE);
+    game.prop[VASE as usize] = VASE_BROKEN;
+    game.fixed[VASE as usize] = IS_FIXED;
+    drop(game, VASE, game.loc);
+}
 
+/// Fill the urn from the bottle.
+fn fill_urn(game: &mut Game) {
+    if game.prop[URN as usize] != URN_EMPTY {
+        rspeak(game, FULL_URN);
+        return;
+    }
+    if !game.here(BOTTLE) {
+        rspeak(game, FILL_INVALID);
+        return;
+    }
+    let liquid = game.liquid();
+    match liquid {
+        WATER => {
+            game.prop[BOTTLE as usize] = EMPTY_BOTTLE;
+            rspeak(game, WATER_URN);
+        }
+        OIL => {
+            game.prop[URN as usize] = URN_DARK;
+            game.prop[BOTTLE as usize] = EMPTY_BOTTLE;
+            rspeak(game, OIL_URN);
+        }
+        _ => {
+            rspeak(game, FILL_INVALID);
+            return;
+        }
+    }
+    game.place[liquid as usize] = LOC_NOWHERE;
+}
+
+/// Fill the bottle from the liquid at this location.
+fn fill_bottle(game: &mut Game) {
     if game.here(URN) && game.prop[URN as usize] != URN_EMPTY {
         rspeak(game, URN_NOPOUR);
-        return PhaseCode::ClearObj;
+        return;
     }
     if game.liquid() != NO_OBJECT {
         rspeak(game, BOTTLE_FULL);
-        return PhaseCode::ClearObj;
+        return;
     }
-    if liqloc(game.loc) == NO_OBJECT {
-        rspeak(game, NO_LIQUID);
-        return PhaseCode::ClearObj;
-    }
-
-    let state = if liqloc(game.loc) == OIL {
-        OIL_BOTTLE
-    } else {
-        WATER_BOTTLE
+    let state = match liqloc(game.loc) {
+        NO_OBJECT => {
+            rspeak(game, NO_LIQUID);
+            return;
+        }
+        OIL => OIL_BOTTLE,
+        _ => WATER_BOTTLE,
     };
     state_change(game, BOTTLE, state);
     if game.toting(BOTTLE) {
         let liquid = game.liquid();
         game.place[liquid as usize] = CARRIED;
     }
-    PhaseCode::ClearObj
 }
 
 /// Find. Might be carrying it, or it might be here. Else give caveat.
@@ -807,21 +792,19 @@ fn fly(game: &mut Game, verb: Verb, mut obj: Obj) -> PhaseCode {
 
 /// Inventory. If object, treat same as find. Else report on current burden.
 fn inven(game: &mut Game) -> PhaseCode {
-    let mut empty = true;
-    for obj in 1..=NOBJECTS {
-        if obj == BEAR || !game.toting(obj) {
-            continue;
-        }
-        if empty {
-            rspeak(game, NOW_HOLDING);
-            empty = false;
-        }
-        pspeak(game, obj, SpeakType::Touch, false, -1);
+    let carried: Vec<Obj> = (1..=NOBJECTS)
+        .filter(|&obj| obj != BEAR && game.toting(obj))
+        .collect();
+    if !carried.is_empty() {
+        rspeak(game, NOW_HOLDING);
+    }
+    for obj in &carried {
+        pspeak(game, *obj, SpeakType::Touch, false, -1);
     }
     if game.toting(BEAR) {
         rspeak(game, TAME_BEAR);
     }
-    if empty {
+    if carried.is_empty() {
         rspeak(game, NO_CARRY);
     }
     PhaseCode::ClearObj
@@ -830,18 +813,17 @@ fn inven(game: &mut Game) -> PhaseCode {
 /// Light. Applicable only to lamp and urn.
 fn light(game: &mut Game, verb: Verb, mut obj: Obj) -> PhaseCode {
     if obj == INTRANSITIVE {
-        let mut selects = 0;
-        if game.here(LAMP) && game.prop[LAMP as usize] == LAMP_DARK && game.limit >= 0 {
-            obj = LAMP;
-            selects += 1;
-        }
-        if game.here(URN) && game.prop[URN as usize] == URN_DARK {
-            obj = URN;
-            selects += 1;
-        }
-        if selects != 1 {
+        let candidates = present(&[
+            (
+                LAMP,
+                game.here(LAMP) && game.prop[LAMP as usize] == LAMP_DARK && game.limit >= 0,
+            ),
+            (URN, game.here(URN) && game.prop[URN as usize] == URN_DARK),
+        ]);
+        let &[only] = candidates.as_slice() else {
             return PhaseCode::Unknown;
-        }
+        };
+        obj = only;
     }
 
     match obj {
@@ -878,115 +860,87 @@ fn listen(game: &mut Game) -> PhaseCode {
         }
         return PhaseCode::ClearObj;
     }
-    for obj in 1..=NOBJECTS {
-        if !game.here(obj)
-            || OBJECTS[obj as usize].sounds[0].is_none()
-            || game.prop[obj as usize] < 0
-        {
-            continue;
-        }
-        let mut state = game.prop[obj as usize];
-        // (ESR) Some unpleasant magic on object states here. Ideally we'd
-        // have liked the bird to be a normal object that we can use
-        // state_change() on; can't do it, because there are actually two
-        // different series of per-state birdsounds depending on whether the
-        // player has drunk dragon's blood.
-        if obj == BIRD {
-            state += 3 * i32::from(game.blooded);
-        }
-        pspeak_with(
-            game,
-            obj,
-            SpeakType::Hear,
-            true,
-            state,
-            &[game.zzword.as_str().into()],
-        );
-        rspeak(game, NO_MESSAGE);
-        if obj == BIRD && state == BIRD_ENDSTATE {
-            destroy(game, BIRD);
-        }
+    let audible = (1..=NOBJECTS).find(|&obj| {
+        game.here(obj) && OBJECTS[obj as usize].sounds[0].is_some() && game.prop[obj as usize] >= 0
+    });
+    let Some(obj) = audible else {
+        rspeak(game, ALL_SILENT);
         return PhaseCode::ClearObj;
+    };
+    let mut state = game.prop[obj as usize];
+    // (ESR) Some unpleasant magic on object states here. Ideally we'd
+    // have liked the bird to be a normal object that we can use
+    // state_change() on; can't do it, because there are actually two
+    // different series of per-state birdsounds depending on whether the
+    // player has drunk dragon's blood.
+    if obj == BIRD {
+        state += 3 * i32::from(game.blooded);
     }
-    rspeak(game, ALL_SILENT);
+    pspeak_with(
+        game,
+        obj,
+        SpeakType::Hear,
+        true,
+        state,
+        &[game.zzword.as_str().into()],
+    );
+    rspeak(game, NO_MESSAGE);
+    if obj == BIRD && state == BIRD_ENDSTATE {
+        destroy(game, BIRD);
+    }
     PhaseCode::ClearObj
 }
 
 /// Lock, unlock, no object given. Assume various things if present.
 fn lock(game: &mut Game, verb: Verb, mut obj: Obj) -> PhaseCode {
     if obj == INTRANSITIVE {
-        if game.here(CLAM) {
-            obj = CLAM;
-        }
-        if game.here(OYSTER) {
-            obj = OYSTER;
-        }
-        if game.at(DOOR) {
-            obj = DOOR;
-        }
-        if game.at(GRATE) {
-            obj = GRATE;
-        }
-        if game.here(CHAIN) {
-            obj = CHAIN;
-        }
-        if obj == INTRANSITIVE {
+        // Later candidates take priority.
+        let candidates = present(&[
+            (CLAM, game.here(CLAM)),
+            (OYSTER, game.here(OYSTER)),
+            (DOOR, game.at(DOOR)),
+            (GRATE, game.at(GRATE)),
+            (CHAIN, game.here(CHAIN)),
+        ]);
+        let Some(&last) = candidates.last() else {
             rspeak(game, NOTHING_LOCKED);
             return PhaseCode::ClearObj;
-        }
+        };
+        obj = last;
     }
 
     // Lock, unlock object. Special stuff for opening clam/oyster and for
     // chain.
     match obj {
-        CHAIN => {
-            if game.here(KEYS) {
-                return chain(game, verb);
+        CHAIN | GRATE if !game.here(KEYS) => rspeak(game, NO_KEYS),
+        CHAIN if verb == LOCK => lock_chain(game),
+        CHAIN => unlock_chain(game),
+        GRATE if game.closng => {
+            rspeak(game, EXIT_CLOSED);
+            if !game.panic {
+                game.clock2 = PANICTIME;
             }
-            rspeak(game, NO_KEYS);
+            game.panic = true;
         }
         GRATE => {
-            if !game.here(KEYS) {
-                rspeak(game, NO_KEYS);
-            } else if game.closng {
-                rspeak(game, EXIT_CLOSED);
-                if !game.panic {
-                    game.clock2 = PANICTIME;
-                }
-                game.panic = true;
+            let state = if verb == LOCK {
+                GRATE_CLOSED
             } else {
-                let state = if verb == LOCK {
-                    GRATE_CLOSED
-                } else {
-                    GRATE_OPEN
-                };
-                state_change(game, GRATE, state);
-            }
-        }
-        CLAM => {
-            if verb == LOCK {
-                rspeak(game, HUH_MAN);
-            } else if !game.toting(TRIDENT) {
-                rspeak(game, CLAM_OPENER);
-            } else {
-                destroy(game, CLAM);
-                drop(game, OYSTER, game.loc);
-                drop(game, PEARL, LOC_CULDESAC);
-                rspeak(game, PEARL_FALLS);
-            }
-        }
-        OYSTER => {
-            let msg = if verb == LOCK {
-                HUH_MAN
-            } else if game.toting(OYSTER) {
-                DROP_OYSTER
-            } else if !game.toting(TRIDENT) {
-                OYSTER_OPENER
-            } else {
-                OYSTER_OPENS
+                GRATE_OPEN
             };
-            rspeak(game, msg);
+            state_change(game, GRATE, state);
         }
+        CLAM | OYSTER if verb == LOCK => rspeak(game, HUH_MAN),
+        CLAM if !game.toting(TRIDENT) => rspeak(game, CLAM_OPENER),
+        CLAM => {
+            destroy(game, CLAM);
+            drop(game, OYSTER, game.loc);
+            drop(game, PEARL, LOC_CULDESAC);
+            rspeak(game, PEARL_FALLS);
+        }
+        OYSTER if game.toting(OYSTER) => rspeak(game, DROP_OYSTER),
+        OYSTER if !game.toting(TRIDENT) => rspeak(game, OYSTER_OPENER),
+        OYSTER => rspeak(game, OYSTER_OPENS),
         DOOR => {
             let msg = if game.prop[DOOR as usize] == DOOR_UNRUSTED {
                 OK_MAN
@@ -1026,10 +980,6 @@ fn pour(game: &mut Game, verb: Verb, mut obj: Obj) -> PhaseCode {
     }
     game.prop[BOTTLE as usize] = EMPTY_BOTTLE;
     game.place[obj as usize] = LOC_NOWHERE;
-    if !(game.at(PLANT) || game.at(DOOR)) {
-        rspeak(game, GROUND_WET);
-        return PhaseCode::ClearObj;
-    }
     if game.at(DOOR) {
         let state = if obj == OIL {
             DOOR_UNRUSTED
@@ -1037,6 +987,10 @@ fn pour(game: &mut Game, verb: Verb, mut obj: Obj) -> PhaseCode {
             DOOR_RUSTED
         };
         state_change(game, DOOR, state);
+        return PhaseCode::ClearObj;
+    }
+    if !game.at(PLANT) {
+        rspeak(game, GROUND_WET);
         return PhaseCode::ClearObj;
     }
     if obj == WATER {
@@ -1066,25 +1020,26 @@ fn quit(game: &mut Game) -> PhaseCode {
 }
 
 /// Read. Print stuff based on objtxt. Oyster (?) is special case.
-fn read(game: &mut Game, command: &Command) -> PhaseCode {
-    let mut obj = command.obj;
+fn read(game: &mut Game, verb: Verb, mut obj: Obj, word: &str) -> PhaseCode {
     if obj == INTRANSITIVE {
-        // Combine the readable objects here so that more than one shows up
-        // as a value above NOBJECTS.
-        obj = NO_OBJECT;
-        for i in 1..=NOBJECTS {
-            if game.here(i) && OBJECTS[i as usize].texts[0].is_some() && game.prop[i as usize] >= 0
-            {
-                obj = obj * NOBJECTS + i;
-            }
-        }
-        if obj > NOBJECTS || obj == NO_OBJECT || game.dark() {
+        // Only an unambiguous read is possible: exactly one readable object
+        // must be here.
+        let mut readable = (1..=NOBJECTS).filter(|&obj| {
+            game.here(obj)
+                && OBJECTS[obj as usize].texts[0].is_some()
+                && game.prop[obj as usize] >= 0
+        });
+        let (Some(only), None) = (readable.next(), readable.next()) else {
+            return PhaseCode::Unknown;
+        };
+        if game.dark() {
             return PhaseCode::Unknown;
         }
+        obj = only;
     }
 
     if game.dark() {
-        sspeak(NO_SEE, &command.word[0].raw);
+        sspeak(NO_SEE, word);
     } else if obj == OYSTER && !game.clshnt && game.closed {
         game.clshnt = yes(
             game,
@@ -1094,7 +1049,7 @@ fn read(game: &mut Game, command: &Command) -> PhaseCode {
         );
     } else if OBJECTS[obj as usize].texts[0].is_none() || game.prop[obj as usize] == STATE_NOTFOUND
     {
-        speak_action(game, command.verb);
+        speak_action(game, verb);
     } else {
         pspeak(game, obj, SpeakType::Study, true, game.prop[obj as usize]);
     }
@@ -1131,10 +1086,10 @@ fn rub(game: &mut Game, verb: Verb, obj: Obj) -> PhaseCode {
         game.tally -= 1;
         drop(game, CAVITY, game.loc);
         rspeak(game, URN_GENIES);
-    } else if obj != LAMP {
-        rspeak(game, PECULIAR_NOTHING);
-    } else {
+    } else if obj == LAMP {
         speak_action(game, verb);
+    } else {
+        rspeak(game, PECULIAR_NOTHING);
     }
     PhaseCode::ClearObj
 }
@@ -1142,21 +1097,20 @@ fn rub(game: &mut Game, verb: Verb, obj: Obj) -> PhaseCode {
 /// Say. Echo WD2. Magic words override.
 fn say(game: &mut Game, command: &Command) -> PhaseCode {
     let word = &command.word[1];
-    if word.kind == WordType::Motion && [XYZZY, PLUGH, PLOVER].contains(&word.id) {
-        return PhaseCode::Word2;
+    match (word.kind, word.id) {
+        (WordType::Motion, XYZZY | PLUGH | PLOVER) => PhaseCode::Word2,
+        (WordType::Action, PART) => reservoir(game),
+        (WordType::Action, FEE | FIE | FOE | FOO | FUM) => bigwords(game, word.id),
+        _ => {
+            sspeak(OKEY_DOKEY, &word.raw);
+            PhaseCode::ClearObj
+        }
     }
-    if word.kind == WordType::Action && word.id == PART {
-        return reservoir(game);
-    }
-    if word.kind == WordType::Action && [FEE, FIE, FOE, FOO, FUM, PART].contains(&word.id) {
-        return bigwords(game, word.id);
-    }
-    sspeak(OKEY_DOKEY, &word.raw);
-    PhaseCode::ClearObj
 }
 
-fn throw_support(game: &mut Game, spk: Vocab) -> PhaseCode {
-    rspeak(game, spk);
+/// Print `msg` and drop the thrown axe here.
+fn axe_lands(game: &mut Game, msg: Vocab) -> PhaseCode {
+    rspeak(game, msg);
     drop(game, AXE, game.loc);
     PhaseCode::Move
 }
@@ -1165,10 +1119,9 @@ fn throw_support(game: &mut Game, spk: Vocab) -> PhaseCode {
 /// bird, and if dwarf is present then one might be killed. (Only way to do
 /// so!) Axe also special for dragon, bear, and troll. Treasures special for
 /// troll.
-fn throw(game: &mut Game, command: &Command) -> PhaseCode {
-    let obj = command.obj;
+fn throw(game: &mut Game, verb: Verb, obj: Obj) -> PhaseCode {
     if !game.toting(obj) {
-        speak_action(game, command.verb);
+        speak_action(game, verb);
         return PhaseCode::ClearObj;
     }
     if OBJECTS[obj as usize].is_treasure && game.at(TROLL) {
@@ -1185,50 +1138,50 @@ fn throw(game: &mut Game, command: &Command) -> PhaseCode {
     }
     if obj == FOOD && game.here(BEAR) {
         // But throwing food is another story.
-        return feed(game, command.verb, BEAR);
+        return feed(game, verb, BEAR);
     }
     if obj != AXE {
-        return discard(game, command.verb, obj);
+        return discard(game, verb, obj);
     }
 
-    if atdwrf(game, game.loc) <= 0 {
-        if game.at(DRAGON) && game.prop[DRAGON as usize] == DRAGON_BARS {
-            return throw_support(game, DRAGON_SCALES);
-        }
-        if game.at(TROLL) {
-            return throw_support(game, TROLL_RETURNS);
-        }
-        if game.at(OGRE) {
-            return throw_support(game, OGRE_DODGE);
-        }
-        if game.here(BEAR) && game.prop[BEAR as usize] == UNTAMED_BEAR {
-            // This'll teach them to throw the axe at the bear!
-            drop(game, AXE, game.loc);
-            game.fixed[AXE as usize] = IS_FIXED;
-            juggle(game, BEAR);
-            state_change(game, AXE, AXE_LOST);
-            return PhaseCode::ClearObj;
-        }
-        let command = Command {
-            obj: INTRANSITIVE,
-            ..command.clone()
-        };
-        return attack(game, &command);
+    let dwarf = atdwrf(game, game.loc);
+    if dwarf > 0 {
+        return throw_axe_at_dwarf(game, dwarf as usize);
     }
+    if game.at(DRAGON) && game.prop[DRAGON as usize] == DRAGON_BARS {
+        return axe_lands(game, DRAGON_SCALES);
+    }
+    if game.at(TROLL) {
+        return axe_lands(game, TROLL_RETURNS);
+    }
+    if game.at(OGRE) {
+        return axe_lands(game, OGRE_DODGE);
+    }
+    if game.here(BEAR) && game.prop[BEAR as usize] == UNTAMED_BEAR {
+        // This'll teach them to throw the axe at the bear!
+        drop(game, AXE, game.loc);
+        game.fixed[AXE as usize] = IS_FIXED;
+        juggle(game, BEAR);
+        state_change(game, AXE, AXE_LOST);
+        return PhaseCode::ClearObj;
+    }
+    attack(game, verb, INTRANSITIVE)
+}
 
+/// Throw the axe at the dwarf in slot `dwarf`, who may dodge or be killed.
+fn throw_axe_at_dwarf(game: &mut Game, dwarf: usize) -> PhaseCode {
     if randrange(game, NDWARVES as i32 + 1) < game.dflag {
-        return throw_support(game, DWARF_DODGES);
+        return axe_lands(game, DWARF_DODGES);
     }
-    let i = atdwrf(game, game.loc) as usize;
-    game.dseen[i] = false;
-    game.dloc[i] = LOC_NOWHERE;
+    game.dseen[dwarf] = false;
+    game.dloc[dwarf] = LOC_NOWHERE;
     game.dkill += 1;
     let msg = if game.dkill == 1 {
         DWARF_SMOKE
     } else {
         KILLED_DWARF
     };
-    throw_support(game, msg)
+    axe_lands(game, msg)
 }
 
 /// Wake. Only use is to disturb the dwarves.
@@ -1291,13 +1244,14 @@ fn waste(game: &mut Game, verb: Verb, turns: Turn) -> PhaseCode {
 
 /// Wave. No effect unless waving rod at fissure or at bird.
 fn wave(game: &mut Game, verb: Verb, obj: Obj) -> PhaseCode {
-    if obj != ROD || !game.toting(obj) || (!game.here(BIRD) && (game.closng || !game.at(FISSURE))) {
-        let msg = if !game.toting(obj) && (obj != ROD || !game.toting(ROD2)) {
-            ARBITRARY_MESSAGES[ARENT_CARRYING as usize]
+    let waving_rod = obj == ROD && game.toting(ROD);
+    let something_to_wave_at = game.here(BIRD) || (!game.closng && game.at(FISSURE));
+    if !waving_rod || !something_to_wave_at {
+        if !game.toting(obj) && (obj != ROD || !game.toting(ROD2)) {
+            rspeak(game, ARENT_CARRYING);
         } else {
-            ACTIONS[verb as usize].message
-        };
-        speak(game, msg);
+            speak_action(game, verb);
+        }
         return PhaseCode::ClearObj;
     }
 
@@ -1352,60 +1306,28 @@ pub fn action(game: &mut Game, command: &Command) -> PhaseCode {
     }
 
     if command.part == SpeechPart::Unknown {
-        // Analyse an object word. See if the thing is here, whether we've
-        // got a verb yet, and so on. Object must be here unless verb is
-        // "find" or "invent(ory)" (and no new verb yet to be analysed).
-        // Water and oil are also funny, since they are never actually
-        // dropped at any location, but might be here inside the bottle or
-        // urn or as a feature of the location.
-        let obj = command.obj;
-        if game.here(obj)
-            || (obj == DWARF && atdwrf(game, game.loc) > 0)
-            || (game.liquid() == obj && game.here(BOTTLE))
-            || obj == liqloc(game.loc)
-        {
-            // The object is here.
-        } else if obj == OIL && game.here(URN) && game.prop[URN as usize] != URN_EMPTY {
-            command.obj = URN;
-        } else if obj == PLANT && game.at(PLANT2) && game.prop[PLANT2 as usize] != PLANT_THIRSTY {
-            command.obj = PLANT2;
-        } else if obj == KNIFE && game.knfloc == game.loc {
-            game.knfloc = -1;
-            rspeak(game, KNIVES_VANISH);
-            return PhaseCode::ClearObj;
-        } else if obj == ROD && game.here(ROD2) {
-            command.obj = ROD2;
-        } else if (command.verb == FIND || command.verb == INVENTORY)
-            && (command.word[1].id == WORD_EMPTY || command.word[1].id == WORD_NOT_FOUND)
-        {
-            // Finding something that isn't here is fine.
-        } else {
-            sspeak(NO_SEE, &command.word[0].raw);
-            return PhaseCode::ClearObj;
-        }
-
-        if command.verb != 0 {
+        command.obj = match resolve_object(game, &command) {
+            Ok(obj) => obj,
+            Err(phase) => return phase,
+        };
+        if command.verb != ACT_NULL {
             command.part = SpeechPart::Transitive;
         }
     }
 
     match command.part {
         SpeechPart::Intransitive => {
-            if !command.word[1].raw.is_empty() && command.verb != SAY {
-                return PhaseCode::Word2;
-            }
+            let has_word2 = !command.word[1].raw.is_empty();
             if command.verb == SAY {
                 // KEYS is not special, anything not NO_OBJECT or
                 // INTRANSITIVE will do here. We're preventing interpretation
                 // as an intransitive verb when the word is unknown.
-                command.obj = if command.word[1].raw.is_empty() {
-                    NO_OBJECT
-                } else {
-                    KEYS
-                };
+                command.obj = if has_word2 { KEYS } else { NO_OBJECT };
+            } else if has_word2 {
+                return PhaseCode::Word2;
             }
             if command.obj == NO_OBJECT || command.obj == INTRANSITIVE {
-                intransitive_action(game, &mut command)
+                intransitive_action(game, &command)
             } else {
                 transitive_action(game, &command)
             }
@@ -1419,8 +1341,49 @@ pub fn action(game: &mut Game, command: &Command) -> PhaseCode {
     }
 }
 
+/// Analyse an object word. See if the thing is here, whether we've got a
+/// verb yet, and so on. Object must be here unless verb is "find" or
+/// "invent(ory)" (and no new verb yet to be analysed). Water and oil are
+/// also funny, since they are never actually dropped at any location, but
+/// might be here inside the bottle or urn or as a feature of the location.
+///
+/// Returns the object the word refers to, or the phase to go to if the
+/// command can't proceed.
+fn resolve_object(game: &mut Game, command: &Command) -> Result<Obj, PhaseCode> {
+    let obj = command.obj;
+    if game.here(obj)
+        || (obj == DWARF && atdwrf(game, game.loc) > 0)
+        || (game.liquid() == obj && game.here(BOTTLE))
+        || obj == liqloc(game.loc)
+    {
+        return Ok(obj);
+    }
+    if obj == OIL && game.here(URN) && game.prop[URN as usize] != URN_EMPTY {
+        return Ok(URN);
+    }
+    if obj == PLANT && game.at(PLANT2) && game.prop[PLANT2 as usize] != PLANT_THIRSTY {
+        return Ok(PLANT2);
+    }
+    if obj == KNIFE && game.knfloc == game.loc {
+        game.knfloc = -1;
+        rspeak(game, KNIVES_VANISH);
+        return Err(PhaseCode::ClearObj);
+    }
+    if obj == ROD && game.here(ROD2) {
+        return Ok(ROD2);
+    }
+    if (command.verb == FIND || command.verb == INVENTORY)
+        && (command.word[1].id == WORD_EMPTY || command.word[1].id == WORD_NOT_FOUND)
+    {
+        // Finding something that isn't here is fine.
+        return Ok(obj);
+    }
+    sspeak(NO_SEE, &command.word[0].raw);
+    Err(PhaseCode::ClearObj)
+}
+
 /// Analyse an intransitive verb (ie, no object given yet).
-fn intransitive_action(game: &mut Game, command: &mut Command) -> PhaseCode {
+fn intransitive_action(game: &mut Game, command: &Command) -> PhaseCode {
     let verb = command.verb;
     match verb {
         CARRY => vcarry(game, verb, INTRANSITIVE),
@@ -1436,30 +1399,21 @@ fn intransitive_action(game: &mut Game, command: &mut Command) -> PhaseCode {
             speak_action(game, verb);
             PhaseCode::ClearObj
         }
-        ATTACK => {
-            command.obj = INTRANSITIVE;
-            attack(game, command)
-        }
+        ATTACK => attack(game, verb, INTRANSITIVE),
         POUR => pour(game, verb, INTRANSITIVE),
         EAT => eat(game, verb, INTRANSITIVE),
         DRINK => drink(game, verb, INTRANSITIVE),
         QUIT => quit(game),
         INVENTORY => inven(game),
         FILL => fill(game, verb, INTRANSITIVE),
-        BLAST => {
-            blast(game);
-            PhaseCode::ClearObj
-        }
+        BLAST => blast(game),
         SCORE => {
             score(game, Termination::ScoreGame);
             PhaseCode::ClearObj
         }
         FEE | FIE | FOE | FOO | FUM => bigwords(game, command.word[0].id),
         BRIEF => brief(game),
-        READ => {
-            command.obj = INTRANSITIVE;
-            read(game, command)
-        }
+        READ => read(game, verb, INTRANSITIVE, &command.word[0].raw),
         SAVE => suspend(game),
         RESUME => resume(game),
         FLY => fly(game, verb, INTRANSITIVE),
@@ -1492,20 +1446,17 @@ fn transitive_action(game: &mut Game, command: &Command) -> PhaseCode {
             speak_action(game, verb);
             PhaseCode::ClearObj
         }
-        ATTACK => attack(game, command),
+        ATTACK => attack(game, verb, obj),
         POUR => pour(game, verb, obj),
         EAT => eat(game, verb, obj),
         DRINK => drink(game, verb, obj),
         RUB => rub(game, verb, obj),
-        THROW => throw(game, command),
+        THROW => throw(game, verb, obj),
         FIND | INVENTORY => find(game, verb, obj),
         FEED => feed(game, verb, obj),
         FILL => fill(game, verb, obj),
-        BLAST => {
-            blast(game);
-            PhaseCode::ClearObj
-        }
-        READ => read(game, command),
+        BLAST => blast(game),
+        READ => read(game, verb, obj, &command.word[0].raw),
         BREAK => vbreak(game, verb, obj),
         WAKE => wake(game, verb, obj),
         FLY => fly(game, verb, obj),
