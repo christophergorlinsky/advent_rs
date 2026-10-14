@@ -8,6 +8,7 @@
 //!          Errata fixed: 78/12/25
 //!          Revived 2017 as Open Adventure.
 
+use std::cmp::Ordering;
 use std::fs::File;
 use std::io::Write;
 
@@ -141,6 +142,58 @@ fn main() {
     terminate(&game, Termination::QuitGame);
 }
 
+/// What to do with a hint whose turn counter has run out.
+enum HintCheck {
+    /// The hint applies; offer it.
+    Offer,
+    /// The hint doesn't apply yet; keep counting.
+    Wait,
+    /// The hint doesn't apply; restart its turn counter.
+    Reset,
+}
+
+/// Decide whether hint number `hint` applies to the player's situation.
+fn hint_check(game: &Game, hint: usize) -> HintCheck {
+    use HintCheck::*;
+    let reset_unless = |applies: bool| if applies { Offer } else { Reset };
+    let wait_unless = |applies: bool| if applies { Offer } else { Wait };
+    match hint {
+        // cave
+        0 => reset_unless(game.prop[GRATE as usize] == GRATE_CLOSED && !game.here(KEYS)),
+        // bird
+        1 => wait_unless(
+            game.place[BIRD as usize] == game.loc && game.toting(ROD) && game.oldobj == BIRD,
+        ),
+        // snake
+        2 => reset_unless(game.here(SNAKE) && !game.here(BIRD)),
+        // maze
+        3 => reset_unless(nothing_here_or_recently(game) && game.holdng > 1),
+        // dark
+        4 => reset_unless(
+            game.prop[EMERALD as usize] != STATE_NOTFOUND
+                && game.prop[PYRAMID as usize] == STATE_NOTFOUND,
+        ),
+        // witt
+        5 => Offer,
+        // urn
+        6 => reset_unless(game.dflag == 0),
+        // woods
+        7 => wait_unless(nothing_here_or_recently(game)),
+        // ogre
+        8 => {
+            let dwarf = atdwrf(game, game.loc);
+            if dwarf < 0 {
+                Reset
+            } else {
+                wait_unless(game.here(OGRE) && dwarf == 0)
+            }
+        }
+        // jade
+        9 => reset_unless(game.tally == 1 && game.prop[JADE as usize] < 0),
+        _ => bug(BugType::HintNumberExceedsGotoList),
+    }
+}
+
 /// Check if this location is eligible for any hints. If the player has been
 /// here long enough, offer one. Ignore "HINTS" < 4 (special stuff, see
 /// database notes).
@@ -162,81 +215,13 @@ fn checkhints(game: &mut Game) {
         if game.hintlc[hint] < info.turns {
             continue;
         }
-        match hint {
-            0 => {
-                // cave
-                if !(game.prop[GRATE as usize] == GRATE_CLOSED && !game.here(KEYS)) {
-                    game.hintlc[hint] = 0;
-                    return;
-                }
+        match hint_check(game, hint) {
+            HintCheck::Offer => {}
+            HintCheck::Wait => return,
+            HintCheck::Reset => {
+                game.hintlc[hint] = 0;
+                return;
             }
-            1 => {
-                // bird
-                if !(game.place[BIRD as usize] == game.loc
-                    && game.toting(ROD)
-                    && game.oldobj == BIRD)
-                {
-                    return;
-                }
-            }
-            2 => {
-                // snake
-                if !(game.here(SNAKE) && !game.here(BIRD)) {
-                    game.hintlc[hint] = 0;
-                    return;
-                }
-            }
-            3 => {
-                // maze
-                if !(nothing_here_or_recently(game) && game.holdng > 1) {
-                    game.hintlc[hint] = 0;
-                    return;
-                }
-            }
-            4 => {
-                // dark
-                if !(game.prop[EMERALD as usize] != STATE_NOTFOUND
-                    && game.prop[PYRAMID as usize] == STATE_NOTFOUND)
-                {
-                    game.hintlc[hint] = 0;
-                    return;
-                }
-            }
-            5 => {
-                // witt
-            }
-            6 => {
-                // urn
-                if game.dflag != 0 {
-                    game.hintlc[hint] = 0;
-                    return;
-                }
-            }
-            7 => {
-                // woods
-                if !nothing_here_or_recently(game) {
-                    return;
-                }
-            }
-            8 => {
-                // ogre
-                let i = atdwrf(game, game.loc);
-                if i < 0 {
-                    game.hintlc[hint] = 0;
-                    return;
-                }
-                if !(game.here(OGRE) && i == 0) {
-                    return;
-                }
-            }
-            9 => {
-                // jade
-                if !(game.tally == 1 && game.prop[JADE as usize] < 0) {
-                    game.hintlc[hint] = 0;
-                    return;
-                }
-            }
-            _ => bug(BugType::HintNumberExceedsGotoList),
         }
 
         // Offer the hint.
@@ -294,23 +279,17 @@ fn spotted_by_pirate(game: &mut Game, i: usize) -> bool {
     if game.loc == game.chloc || game.prop[CHEST as usize] != STATE_NOTFOUND {
         return true;
     }
-    let mut snarfed = 0;
-    let mut movechest = false;
-    let mut robplayer = false;
-    for treasure in 1..=NOBJECTS {
-        // The pirate won't take the pyramid from the plover room or the
-        // dark room (too easy!).
-        if !OBJECTS[treasure as usize].is_treasure || pyramid_protected(game, treasure) {
-            continue;
-        }
-        if game.toting(treasure) || game.here(treasure) {
-            snarfed += 1;
-        }
-        if game.toting(treasure) {
-            movechest = true;
-            robplayer = true;
-        }
-    }
+    // The pirate won't take the pyramid from the plover room or the dark
+    // room (too easy!).
+    let treasures: Vec<Obj> = (1..=NOBJECTS)
+        .filter(|&obj| OBJECTS[obj as usize].is_treasure && !pyramid_protected(game, obj))
+        .collect();
+    let snarfed = treasures
+        .iter()
+        .filter(|&&treasure| game.toting(treasure) || game.here(treasure))
+        .count();
+    let robplayer = treasures.iter().any(|&treasure| game.toting(treasure));
+    let mut movechest = robplayer;
     // Force chest placement before player finds last treasure.
     if game.tally == 1
         && snarfed == 0
@@ -329,19 +308,14 @@ fn spotted_by_pirate(game: &mut Game, i: usize) -> bool {
         game.dloc[PIRATE] = game.chloc;
         game.odloc[PIRATE] = game.chloc;
         game.dseen[PIRATE] = false;
-    } else {
+    } else if game.odloc[PIRATE] != game.dloc[PIRATE] && pct(game, 20) {
         // You might get a hint of the pirate's presence even if the chest
         // doesn't move...
-        if game.odloc[PIRATE] != game.dloc[PIRATE] && pct(game, 20) {
-            rspeak(game, PIRATE_RUSTLES);
-        }
+        rspeak(game, PIRATE_RUSTLES);
     }
     if robplayer {
         rspeak(game, PIRATE_POUNCES);
-        for treasure in 1..=NOBJECTS {
-            if !OBJECTS[treasure as usize].is_treasure || pyramid_protected(game, treasure) {
-                continue;
-            }
+        for treasure in treasures {
             if game.at(treasure) && game.fixed[treasure as usize] == IS_FREE {
                 carry(game, treasure, game.loc);
             }
@@ -352,6 +326,77 @@ fn spotted_by_pirate(game: &mut Game, i: usize) -> bool {
     }
 
     true
+}
+
+/// Most places a wandering dwarf can choose between.
+const MAX_DWARF_DESTINATIONS: usize = 19;
+
+/// The travel entries leaving `loc`, up to and including the one that ends
+/// its list.
+fn travel_entries(loc: Loc) -> impl Iterator<Item = &'static TravelOp> {
+    TRAVEL[TKEY[loc as usize]..]
+        .iter()
+        .scan(false, |done, entry| {
+            if *done {
+                return None;
+            }
+            *done = entry.stop;
+            Some(entry)
+        })
+}
+
+/// All the places dwarf `i` might wander to from where it is now. As a side
+/// effect (kept from the original), game.newloc is left at the last travel
+/// destination examined.
+fn dwarf_destinations(game: &mut Game, i: usize) -> Vec<Loc> {
+    let mut destinations: Vec<Loc> = Vec::new();
+    if TKEY[game.dloc[i] as usize] == 0 {
+        return destinations;
+    }
+    for entry in travel_entries(game.dloc[i]) {
+        game.newloc = entry.destval;
+        // Have we avoided a dwarf encounter?
+        let avoided = entry.desttype != DestType::Goto
+            || !indeep(game.newloc)
+            || game.newloc == game.odloc[i]
+            || destinations.last() == Some(&game.newloc)
+            // This can't actually happen.
+            || destinations.len() >= MAX_DWARF_DESTINATIONS
+            || game.newloc == game.dloc[i]
+            || forced(game.newloc)
+            || (i == PIRATE && cndbit(game.newloc, COND_NOARRR))
+            || entry.nodwarves;
+        if !avoided {
+            destinations.push(game.newloc);
+        }
+    }
+    destinations
+}
+
+/// Maybe meet the first dwarf, if deep enough in the cave. The dwarf
+/// throws an axe and runs.
+fn first_dwarf_encounter(game: &mut Game) {
+    if !indeep(game.loc) || (pct(game, 95) && (!cndbit(game.loc, COND_NOBACK) || pct(game, 85))) {
+        return;
+    }
+    game.dflag = 2;
+    for _ in 0..2 {
+        let dwarf = 1 + randrange(game, NDWARVES as i32 - 1) as usize;
+        if pct(game, 50) {
+            game.dloc[dwarf] = LOC_NOWHERE;
+        }
+    }
+
+    // Alternate initial location for dwarf, in case one of them starts
+    // out on top of the adventurer.
+    for i in 1..NDWARVES {
+        if game.dloc[i] == game.loc {
+            game.dloc[i] = DALTLC;
+        }
+        game.odloc[i] = game.dloc[i];
+    }
+    rspeak(game, DWARF_RAN);
+    drop(game, AXE, game.loc);
 }
 
 /// Dwarves move. Return true if the player survives, false if they die.
@@ -384,28 +429,7 @@ fn dwarfmove(game: &mut Game) -> bool {
     // dwarves. If any of the survivors is at game.loc, replace them with
     // the alternate.
     if game.dflag == 1 {
-        if !indeep(game.loc) || (pct(game, 95) && (!cndbit(game.loc, COND_NOBACK) || pct(game, 85)))
-        {
-            return true;
-        }
-        game.dflag = 2;
-        for _ in 0..2 {
-            let j = 1 + randrange(game, NDWARVES as i32 - 1);
-            if pct(game, 50) {
-                game.dloc[j as usize] = 0;
-            }
-        }
-
-        // Alternate initial location for dwarf, in case one of them starts
-        // out on top of the adventurer.
-        for i in 1..NDWARVES {
-            if game.dloc[i] == game.loc {
-                game.dloc[i] = DALTLC;
-            }
-            game.odloc[i] = game.dloc[i];
-        }
-        rspeak(game, DWARF_RAN);
-        drop(game, AXE, game.loc);
+        first_dwarf_encounter(game);
         return true;
     }
 
@@ -418,45 +442,16 @@ fn dwarfmove(game: &mut Game) -> bool {
     let mut attack = 0;
     let mut stick = 0;
     for i in 1..=NDWARVES {
-        if game.dloc[i] == 0 {
+        if game.dloc[i] == LOC_NOWHERE {
             continue;
         }
-        // Fill tk with all the places this dwarf might go (1-based).
-        let mut tk = [0 as Loc; 21];
-        let mut j = 1;
-        let mut kk = TKEY[game.dloc[i] as usize];
-        if kk != 0 {
-            loop {
-                let entry = TRAVEL[kk];
-                game.newloc = entry.destval;
-                // Have we avoided a dwarf encounter?
-                let avoided = entry.desttype != DestType::Goto
-                    || !indeep(game.newloc)
-                    || game.newloc == game.odloc[i]
-                    || (j > 1 && game.newloc == tk[j - 1])
-                    // This can't actually happen.
-                    || j >= tk.len() - 1
-                    || game.newloc == game.dloc[i]
-                    || forced(game.newloc)
-                    || (i == PIRATE && cndbit(game.newloc, COND_NOARRR))
-                    || entry.nodwarves;
-                if !avoided {
-                    tk[j] = game.newloc;
-                    j += 1;
-                }
-                kk += 1;
-                if entry.stop {
-                    break;
-                }
-            }
-        }
-        tk[j] = game.odloc[i];
-        if j >= 2 {
-            j -= 1;
-        }
-        let j = 1 + randrange(game, j as i32) as usize;
+        // Pick one of the places this dwarf might go. With nowhere new to
+        // go, the dwarf backs up.
+        let mut destinations = dwarf_destinations(game, i);
+        let choice = randrange(game, destinations.len().max(1) as i32) as usize;
+        destinations.push(game.odloc[i]);
         game.odloc[i] = game.dloc[i];
-        game.dloc[i] = tk[j];
+        game.dloc[i] = destinations[choice];
         game.dseen[i] = (game.dseen[i] && indeep(game.loc))
             || (game.dloc[i] == game.loc || game.odloc[i] == game.loc);
         if !game.dseen[i] {
@@ -540,35 +535,36 @@ fn croak(game: &mut Game) {
         // exit.
         rspeak(game, DEATH_CLOSING);
         terminate(game, Termination::EndGame);
-    } else if !yes(
+    }
+    let reincarnate = yes(
         game,
         Some(obituary.query),
         Some(obituary.yes_response),
         ARBITRARY_MESSAGES[OK_MAN as usize],
-    ) || game.numdie == NDEATHS
-    {
+    );
+    if !reincarnate || game.numdie == NDEATHS {
         // The player doesn't want to try again, or has used all of their
         // lives.
         terminate(game, Termination::EndGame);
-    } else {
-        // Empty the liquids in the player's inventory, turn off the lamp,
-        // and drop all items where they died.
-        game.place[WATER as usize] = LOC_NOWHERE;
-        game.place[OIL as usize] = LOC_NOWHERE;
-        if game.toting(LAMP) {
-            game.prop[LAMP as usize] = LAMP_DARK;
-        }
-        for obj in (1..=NOBJECTS).rev() {
-            if game.toting(obj) {
-                // Always leave the lamp where it's accessible aboveground.
-                let where_ = if obj == LAMP { LOC_START } else { game.oldlc2 };
-                drop(game, obj, where_);
-            }
-        }
-        game.loc = LOC_BUILDING;
-        game.oldloc = LOC_BUILDING;
-        game.newloc = LOC_BUILDING;
     }
+
+    // Empty the liquids in the player's inventory, turn off the lamp, and
+    // drop all items where they died.
+    game.place[WATER as usize] = LOC_NOWHERE;
+    game.place[OIL as usize] = LOC_NOWHERE;
+    if game.toting(LAMP) {
+        game.prop[LAMP as usize] = LAMP_DARK;
+    }
+    for obj in (1..=NOBJECTS).rev() {
+        if game.toting(obj) {
+            // Always leave the lamp where it's accessible aboveground.
+            let where_ = if obj == LAMP { LOC_START } else { game.oldlc2 };
+            drop(game, obj, where_);
+        }
+    }
+    game.loc = LOC_BUILDING;
+    game.oldloc = LOC_BUILDING;
+    game.newloc = LOC_BUILDING;
 }
 
 /// Describe the location to the user.
@@ -620,95 +616,84 @@ fn skip_equivalent_entries(entry: usize) -> usize {
     }
 }
 
+/// Special travel: the plover-alcove passage.
+const SPECIAL_PLOVER_PASSAGE: i32 = 1;
+/// Special travel: the plover transport.
+const SPECIAL_PLOVER_TRANSPORT: i32 = 2;
+/// Special travel: the troll bridge.
+const SPECIAL_TROLL_BRIDGE: i32 = 3;
+
 /// Given the current location in game.loc, and a motion verb number in
 /// `motion`, put the new location in game.newloc. The current location is
 /// saved in game.oldloc in case the player wants to retreat. The current
 /// game.oldloc is saved in game.oldlc2, in case they die. (If they do,
 /// game.newloc will be limbo, and game.oldloc will be what killed them, so
 /// we need game.oldlc2, which is the last place they were safe.)
-fn playermove(game: &mut Game, mut motion: Vocab) {
-    let mut travel_entry = TKEY[game.loc as usize];
+fn playermove(game: &mut Game, motion: Vocab) {
     game.newloc = game.loc;
-    if travel_entry == 0 {
+    if TKEY[game.loc as usize] == 0 {
         bug(BugType::LocationHasNoTravelEntries);
     }
-    if motion == NUL {
-        return;
-    } else if motion == BACK {
-        // Handle "go back". Look for a verb which goes from game.loc to
-        // game.oldloc, or to game.oldlc2 if game.oldloc has forced motion.
-        // te_tmp saves entry -> forced loc -> previous loc.
-        motion = game.oldloc;
-        if forced(motion) {
-            motion = game.oldlc2;
-        }
-        game.oldlc2 = game.oldloc;
-        game.oldloc = game.loc;
-        if cndbit(game.loc, COND_NOBACK) {
-            rspeak(game, TWIST_TURN);
-            return;
-        }
-        if motion == game.loc {
-            rspeak(game, FORGOT_PATH);
-            return;
-        }
-
-        let mut te_tmp = 0;
-        loop {
-            let entry = TRAVEL[travel_entry];
-            let scratchloc = entry.destval;
-            if entry.desttype != DestType::Goto || scratchloc != motion {
-                if entry.desttype == DestType::Goto
-                    && forced(scratchloc)
-                    && TRAVEL[TKEY[scratchloc as usize]].destval == motion
-                {
-                    te_tmp = travel_entry;
-                }
-                if !entry.stop {
-                    // Go to the next travel entry for this location.
-                    travel_entry += 1;
-                    continue;
-                }
-                // We've reached the end of travel entries for game.loc.
-                travel_entry = te_tmp;
-                if travel_entry == 0 {
-                    rspeak(game, NOT_CONNECTED);
-                    return;
-                }
+    let motion = match motion {
+        NUL => return,
+        BACK => {
+            // Handle "go back". Look for a verb which goes from game.loc to
+            // game.oldloc, or to game.oldlc2 if game.oldloc has forced
+            // motion.
+            let target = if forced(game.oldloc) {
+                game.oldlc2
+            } else {
+                game.oldloc
+            };
+            game.oldlc2 = game.oldloc;
+            game.oldloc = game.loc;
+            if cndbit(game.loc, COND_NOBACK) {
+                rspeak(game, TWIST_TURN);
+                return;
             }
-
-            motion = TRAVEL[travel_entry].motion;
-            travel_entry = TKEY[game.loc as usize];
-            break; // fall through to ordinary travel
+            if target == game.loc {
+                rspeak(game, FORGOT_PATH);
+                return;
+            }
+            let Some(motion) = motion_toward(game.loc, target) else {
+                rspeak(game, NOT_CONNECTED);
+                return;
+            };
+            motion
         }
-    } else if motion == LOOK {
-        // Look. Can't give more detail. Pretend it wasn't dark (though it
-        // may now be dark) so the player won't fall into a pit while staring
-        // into the gloom.
-        if game.detail < 3 {
-            rspeak(game, NO_MORE_DETAIL);
+        LOOK => {
+            // Look. Can't give more detail. Pretend it wasn't dark (though
+            // it may now be dark) so the player won't fall into a pit while
+            // staring into the gloom.
+            if game.detail < 3 {
+                rspeak(game, NO_MORE_DETAIL);
+            }
+            game.detail += 1;
+            game.wzdark = false;
+            game.abbrev[game.loc as usize] = 0;
+            return;
         }
-        game.detail += 1;
-        game.wzdark = false;
-        game.abbrev[game.loc as usize] = 0;
-        return;
-    } else if motion == CAVE {
-        // Cave. Different messages depending on whether above ground.
-        let msg = if outside(game.loc) && game.loc != LOC_GRATE {
-            FOLLOW_STREAM
-        } else {
-            NEED_DETAIL
-        };
-        rspeak(game, msg);
-        return;
-    } else {
-        // None of the specials.
-        game.oldlc2 = game.oldloc;
-        game.oldloc = game.loc;
-    }
+        CAVE => {
+            // Cave. Different messages depending on whether above ground.
+            let msg = if outside(game.loc) && game.loc != LOC_GRATE {
+                FOLLOW_STREAM
+            } else {
+                NEED_DETAIL
+            };
+            rspeak(game, msg);
+            return;
+        }
+        _ => {
+            // None of the specials.
+            game.oldlc2 = game.oldloc;
+            game.oldloc = game.loc;
+            motion
+        }
+    };
 
-    // Look for a way to fulfil the motion verb passed in; travel_entry
-    // indexes the beginning of the motion entries for here (game.loc).
+    // Look for a way to fulfil the motion verb passed in, starting at the
+    // beginning of the motion entries for here (game.loc).
+    let mut travel_entry = TKEY[game.loc as usize];
     loop {
         let entry = &TRAVEL[travel_entry];
         if entry.terminates() || entry.motion == motion {
@@ -716,16 +701,7 @@ fn playermove(game: &mut Game, mut motion: Vocab) {
         }
         if entry.stop {
             // Couldn't find an entry matching the motion word passed in.
-            // Various messages depending on word given.
-            let msg = match motion {
-                EAST | WEST | SOUTH | NORTH | NE | NW | SW | SE | UP | DOWN => BAD_DIRECTION,
-                FORWARD | LEFT | RIGHT => UNSURE_FACING,
-                OUTSIDE | INSIDE => NO_INOUT_HERE,
-                XYZZY | PLUGH => NOTHING_HAPPENS,
-                CRAWL => WHICH_WAY,
-                _ => CANT_APPLY,
-            };
-            rspeak(game, msg);
+            rspeak(game, no_route_message(motion));
             return;
         }
         travel_entry += 1;
@@ -735,25 +711,9 @@ fn playermove(game: &mut Game, mut motion: Vocab) {
     // we need to check any conditional(s) on this destination, and possibly
     // on following entries.
     loop {
-        // Skip entries whose conditions fail.
-        loop {
-            let entry = TRAVEL[travel_entry];
-            let (condarg1, condarg2) = (entry.condarg1, entry.condarg2);
-            let satisfied = match entry.condtype {
-                // YAML N and [pct N] conditionals.
-                CondType::Goto | CondType::Pct => condarg1 == 0 || pct(game, condarg1),
-                // YAML [with OBJ] clause.
-                CondType::Carry | CondType::With => {
-                    game.toting(condarg1) || (entry.condtype == CondType::With && game.at(condarg1))
-                }
-                // YAML [not OBJ STATE] clause.
-                CondType::Not => game.prop[condarg1 as usize] != condarg2,
-            };
-            if satisfied {
-                break;
-            }
-            // We arrive here on conditional failure. Skip to the next
-            // non-matching destination.
+        // Skip entries whose conditions fail, to the next non-matching
+        // destination.
+        while !travel_condition_met(game, &TRAVEL[travel_entry]) {
             travel_entry = skip_equivalent_entries(travel_entry);
         }
 
@@ -769,75 +729,125 @@ fn playermove(game: &mut Game, mut motion: Vocab) {
                 return;
             }
             DestType::Special => match game.newloc {
-                1 => {
-                    // Special travel 1. Plover-alcove passage. Can carry only
-                    // the emerald. Note: the travel table must include
-                    // "useless" entries going through the passage, which can
-                    // never be used for actual motion, but can be spotted by
-                    // "go back".
-                    game.newloc = if game.loc == LOC_PLOVER {
-                        LOC_ALCOVE
-                    } else {
-                        LOC_PLOVER
-                    };
-                    if game.holdng > 1 || (game.holdng == 1 && !game.toting(EMERALD)) {
-                        game.newloc = game.loc;
-                        rspeak(game, MUST_DROP);
-                    }
+                SPECIAL_PLOVER_PASSAGE => {
+                    plover_passage(game);
                     return;
                 }
-                2 => {
-                    // Special travel 2. Plover transport. Drop the emerald
-                    // (only use special travel if toting it), so the player
-                    // is forced to use the plover-passage to get it out.
-                    // Having dropped it, go back and pretend they weren't
-                    // carrying it after all.
+                SPECIAL_PLOVER_TRANSPORT => {
+                    // Plover transport. Drop the emerald (only use special
+                    // travel if toting it), so the player is forced to use
+                    // the plover-passage to get it out. Having dropped it,
+                    // go back and pretend they weren't carrying it after
+                    // all.
                     drop(game, EMERALD, game.loc);
                     travel_entry = skip_equivalent_entries(travel_entry);
-                    continue;
                 }
-                3 => {
-                    // Special travel 3. Troll bridge. Must be done only as
-                    // special motion so that dwarves won't wander across and
-                    // encounter the bear. (They won't follow the player
-                    // there because that region is forbidden to the pirate.)
-                    // If game.prop[TROLL] == TROLL_PAIDONCE, the player has
-                    // crossed since paying, so step out and block them.
-                    // (Standard travel entries check for
-                    // game.prop[TROLL] == TROLL_UNPAID.) Special stuff for
-                    // the bear.
-                    let troll = &OBJECTS[TROLL as usize];
-                    if game.prop[TROLL as usize] == TROLL_PAIDONCE {
-                        pspeak(game, TROLL, SpeakType::Look, true, TROLL_PAIDONCE);
-                        game.prop[TROLL as usize] = TROLL_UNPAID;
-                        destroy(game, TROLL2);
-                        move_object(game, TROLL2 + NOBJECTS, IS_FREE);
-                        move_object(game, TROLL, troll.plac);
-                        move_object(game, TROLL + NOBJECTS, troll.fixd);
-                        juggle(game, CHASM);
-                        game.newloc = game.loc;
-                    } else {
-                        game.newloc = troll.plac + troll.fixd - game.loc;
-                        if game.prop[TROLL as usize] == TROLL_UNPAID {
-                            game.prop[TROLL as usize] = TROLL_PAIDONCE;
-                        }
-                        if !game.toting(BEAR) {
-                            return;
-                        }
-                        state_change(game, CHASM, BRIDGE_WRECKED);
-                        game.prop[TROLL as usize] = TROLL_GONE;
-                        drop(game, BEAR, game.newloc);
-                        game.fixed[BEAR as usize] = IS_FIXED;
-                        game.prop[BEAR as usize] = BEAR_DEAD;
-                        game.oldlc2 = game.newloc;
-                        croak(game);
-                    }
+                SPECIAL_TROLL_BRIDGE => {
+                    troll_bridge(game);
                     return;
                 }
                 _ => bug(BugType::SpecialTravel500GtLGt300ExceedsGotoList),
             },
         }
     }
+}
+
+/// Find the motion verb that leads from `loc` to `target`, either directly
+/// or through a forced-motion location.
+fn motion_toward(loc: Loc, target: Loc) -> Option<Vocab> {
+    let mut via_forced = None;
+    for entry in travel_entries(loc) {
+        if entry.desttype != DestType::Goto {
+            continue;
+        }
+        let dest = entry.destval;
+        if dest == target {
+            return Some(entry.motion);
+        }
+        if forced(dest) && TRAVEL[TKEY[dest as usize]].destval == target {
+            via_forced = Some(entry.motion);
+        }
+    }
+    via_forced
+}
+
+/// The message for a motion verb that leads nowhere from here. Various
+/// messages depending on the word given.
+fn no_route_message(motion: Vocab) -> Vocab {
+    match motion {
+        EAST | WEST | SOUTH | NORTH | NE | NW | SW | SE | UP | DOWN => BAD_DIRECTION,
+        FORWARD | LEFT | RIGHT => UNSURE_FACING,
+        OUTSIDE | INSIDE => NO_INOUT_HERE,
+        XYZZY | PLUGH => NOTHING_HAPPENS,
+        CRAWL => WHICH_WAY,
+        _ => CANT_APPLY,
+    }
+}
+
+/// Check the condition on a travel entry. May consume a random number.
+fn travel_condition_met(game: &mut Game, entry: &TravelOp) -> bool {
+    let (condarg1, condarg2) = (entry.condarg1, entry.condarg2);
+    match entry.condtype {
+        // YAML N and [pct N] conditionals.
+        CondType::Goto | CondType::Pct => condarg1 == 0 || pct(game, condarg1),
+        // YAML [with OBJ] clause.
+        CondType::Carry => game.toting(condarg1),
+        CondType::With => game.toting(condarg1) || game.at(condarg1),
+        // YAML [not OBJ STATE] clause.
+        CondType::Not => game.prop[condarg1 as usize] != condarg2,
+    }
+}
+
+/// Special travel 1. Plover-alcove passage. Can carry only the emerald.
+/// Note: the travel table must include "useless" entries going through the
+/// passage, which can never be used for actual motion, but can be spotted
+/// by "go back".
+fn plover_passage(game: &mut Game) {
+    game.newloc = if game.loc == LOC_PLOVER {
+        LOC_ALCOVE
+    } else {
+        LOC_PLOVER
+    };
+    if game.holdng > 1 || (game.holdng == 1 && !game.toting(EMERALD)) {
+        game.newloc = game.loc;
+        rspeak(game, MUST_DROP);
+    }
+}
+
+/// Special travel 3. Troll bridge. Must be done only as special motion so
+/// that dwarves won't wander across and encounter the bear. (They won't
+/// follow the player there because that region is forbidden to the
+/// pirate.) If game.prop[TROLL] == TROLL_PAIDONCE, the player has crossed
+/// since paying, so step out and block them. (Standard travel entries check
+/// for game.prop[TROLL] == TROLL_UNPAID.) Special stuff for the bear.
+fn troll_bridge(game: &mut Game) {
+    let troll = &OBJECTS[TROLL as usize];
+    if game.prop[TROLL as usize] == TROLL_PAIDONCE {
+        pspeak(game, TROLL, SpeakType::Look, true, TROLL_PAIDONCE);
+        game.prop[TROLL as usize] = TROLL_UNPAID;
+        destroy(game, TROLL2);
+        move_object(game, TROLL2 + NOBJECTS, IS_FREE);
+        move_object(game, TROLL, troll.plac);
+        move_object(game, TROLL + NOBJECTS, troll.fixd);
+        juggle(game, CHASM);
+        game.newloc = game.loc;
+        return;
+    }
+
+    game.newloc = troll.plac + troll.fixd - game.loc;
+    if game.prop[TROLL as usize] == TROLL_UNPAID {
+        game.prop[TROLL as usize] = TROLL_PAIDONCE;
+    }
+    if !game.toting(BEAR) {
+        return;
+    }
+    state_change(game, CHASM, BRIDGE_WRECKED);
+    game.prop[TROLL as usize] = TROLL_GONE;
+    drop(game, BEAR, game.newloc);
+    game.fixed[BEAR as usize] = IS_FIXED;
+    game.prop[BEAR as usize] = BEAR_DEAD;
+    game.oldlc2 = game.newloc;
+    croak(game);
 }
 
 /// Check game limit and lamp timers.
@@ -913,96 +923,106 @@ fn closecheck(game: &mut Game) -> bool {
         game.clock1 -= 1;
     }
 
-    // When the first warning comes, we lock the grate, destroy the bridge,
-    // kill all the dwarves (and the pirate), remove the troll and bear
-    // (unless dead), and set "closng" to true. Leave the dragon; too much
-    // trouble to move it. From now until clock2 runs out, the player cannot
-    // unlock the grate, move to any location outside the cave, or create
-    // the bridge. Nor can they be resurrected if they die. Note that the
-    // snake is already gone, since they got to the treasure accessible only
-    // via the hall of the mountain king. Also, they've been in the giant
-    // room (to get eggs), so we can refer to it. Also also, they've gotten
-    // the pearl, so we know the bivalve is an oyster. *And*, the dwarves
-    // must have been activated, since we've found the chest.
-    if game.clock1 == 0 {
-        game.prop[GRATE as usize] = GRATE_CLOSED;
-        game.prop[FISSURE as usize] = UNBRIDGED;
-        for i in 1..=NDWARVES {
-            game.dseen[i] = false;
-            game.dloc[i] = LOC_NOWHERE;
+    match game.clock1.cmp(&0) {
+        Ordering::Equal => {
+            start_closing(game);
+            return game.closed;
         }
-        let troll = &OBJECTS[TROLL as usize];
-        destroy(game, TROLL);
-        move_object(game, TROLL + NOBJECTS, IS_FREE);
-        move_object(game, TROLL2, troll.plac);
-        move_object(game, TROLL2 + NOBJECTS, troll.fixd);
-        juggle(game, CHASM);
-        if game.prop[BEAR as usize] != BEAR_DEAD {
-            destroy(game, BEAR);
-        }
-        game.prop[CHAIN as usize] = CHAIN_HEAP;
-        game.fixed[CHAIN as usize] = IS_FREE;
-        game.prop[AXE as usize] = AXE_HERE;
-        game.fixed[AXE as usize] = IS_FREE;
-        rspeak(game, CAVE_CLOSING);
-        game.clock1 = -1;
-        game.closng = true;
-        return game.closed;
-    } else if game.clock1 < 0 {
-        game.clock2 -= 1;
+        Ordering::Less => game.clock2 -= 1,
+        Ordering::Greater => {}
     }
     if game.clock2 == 0 {
-        // Once the player has panicked, and clock2 has run out, we come here
-        // to set up the storage room. The room has two locations, hardwired
-        // as LOC_NE and LOC_SW. At the ne end, we place empty bottles, a
-        // nursery of plants, a bed of oysters, a pile of lamps, rods with
-        // stars, sleeping dwarves, and the player. At the sw end we place a
-        // grate over treasures, snake pit, covey of caged birds, more rods,
-        // and pillows. A mirror stretches across one wall. Many of the
-        // objects come from known locations and/or states (e.g. the snake
-        // is known to have been destroyed and needn't be carried away from
-        // its old "place"), making the various objects be handled
-        // differently. We also drop all other objects the player might be
-        // carrying (lest they have some which could cause trouble, such as
-        // the keys). We describe the flash of light and trundle back.
-        let stash = |game: &mut Game, obj: Obj, loc: Loc, pval: i32| {
-            game.prop[obj as usize] = put(game, obj, loc, pval);
-        };
-        stash(game, BOTTLE, LOC_NE, EMPTY_BOTTLE);
-        stash(game, PLANT, LOC_NE, PLANT_THIRSTY);
-        stash(game, OYSTER, LOC_NE, STATE_FOUND);
-        stash(game, LAMP, LOC_NE, LAMP_DARK);
-        stash(game, ROD, LOC_NE, STATE_FOUND);
-        stash(game, DWARF, LOC_NE, 0);
-        game.loc = LOC_NE;
-        game.oldloc = LOC_NE;
-        game.newloc = LOC_NE;
-        // Leave the grate with normal (non-negative) property. Reuse sign.
-        put(game, GRATE, LOC_SW, 0);
-        put(game, SIGN, LOC_SW, 0);
-        game.prop[SIGN as usize] = ENDGAME_SIGN;
-        stash(game, SNAKE, LOC_SW, SNAKE_CHASED);
-        stash(game, BIRD, LOC_SW, BIRD_CAGED);
-        stash(game, CAGE, LOC_SW, STATE_FOUND);
-        stash(game, ROD2, LOC_SW, STATE_FOUND);
-        stash(game, PILLOW, LOC_SW, STATE_FOUND);
-
-        stash(game, MIRROR, LOC_NE, STATE_FOUND);
-        game.fixed[MIRROR as usize] = LOC_SW;
-
-        for obj in 1..=NOBJECTS {
-            if game.toting(obj) {
-                destroy(game, obj);
-            }
-        }
-
-        rspeak(game, CAVE_CLOSED);
-        game.closed = true;
+        close_cave(game);
         return game.closed;
     }
 
     lampcheck(game);
     false
+}
+
+/// When the first warning comes, we lock the grate, destroy the bridge,
+/// kill all the dwarves (and the pirate), remove the troll and bear
+/// (unless dead), and set "closng" to true. Leave the dragon; too much
+/// trouble to move it. From now until clock2 runs out, the player cannot
+/// unlock the grate, move to any location outside the cave, or create
+/// the bridge. Nor can they be resurrected if they die. Note that the
+/// snake is already gone, since they got to the treasure accessible only
+/// via the hall of the mountain king. Also, they've been in the giant
+/// room (to get eggs), so we can refer to it. Also also, they've gotten
+/// the pearl, so we know the bivalve is an oyster. *And*, the dwarves
+/// must have been activated, since we've found the chest.
+fn start_closing(game: &mut Game) {
+    game.prop[GRATE as usize] = GRATE_CLOSED;
+    game.prop[FISSURE as usize] = UNBRIDGED;
+    for i in 1..=NDWARVES {
+        game.dseen[i] = false;
+        game.dloc[i] = LOC_NOWHERE;
+    }
+    let troll = &OBJECTS[TROLL as usize];
+    destroy(game, TROLL);
+    move_object(game, TROLL + NOBJECTS, IS_FREE);
+    move_object(game, TROLL2, troll.plac);
+    move_object(game, TROLL2 + NOBJECTS, troll.fixd);
+    juggle(game, CHASM);
+    if game.prop[BEAR as usize] != BEAR_DEAD {
+        destroy(game, BEAR);
+    }
+    game.prop[CHAIN as usize] = CHAIN_HEAP;
+    game.fixed[CHAIN as usize] = IS_FREE;
+    game.prop[AXE as usize] = AXE_HERE;
+    game.fixed[AXE as usize] = IS_FREE;
+    rspeak(game, CAVE_CLOSING);
+    game.clock1 = -1;
+    game.closng = true;
+}
+
+/// Once the player has panicked, and clock2 has run out, we come here
+/// to set up the storage room. The room has two locations, hardwired
+/// as LOC_NE and LOC_SW. At the ne end, we place empty bottles, a
+/// nursery of plants, a bed of oysters, a pile of lamps, rods with
+/// stars, sleeping dwarves, and the player. At the sw end we place a
+/// grate over treasures, snake pit, covey of caged birds, more rods,
+/// and pillows. A mirror stretches across one wall. Many of the
+/// objects come from known locations and/or states (e.g. the snake
+/// is known to have been destroyed and needn't be carried away from
+/// its old "place"), making the various objects be handled
+/// differently. We also drop all other objects the player might be
+/// carrying (lest they have some which could cause trouble, such as
+/// the keys). We describe the flash of light and trundle back.
+fn close_cave(game: &mut Game) {
+    let stash = |game: &mut Game, obj: Obj, loc: Loc, pval: i32| {
+        game.prop[obj as usize] = put(game, obj, loc, pval);
+    };
+    stash(game, BOTTLE, LOC_NE, EMPTY_BOTTLE);
+    stash(game, PLANT, LOC_NE, PLANT_THIRSTY);
+    stash(game, OYSTER, LOC_NE, STATE_FOUND);
+    stash(game, LAMP, LOC_NE, LAMP_DARK);
+    stash(game, ROD, LOC_NE, STATE_FOUND);
+    stash(game, DWARF, LOC_NE, 0);
+    game.loc = LOC_NE;
+    game.oldloc = LOC_NE;
+    game.newloc = LOC_NE;
+    // Leave the grate with normal (non-negative) property. Reuse sign.
+    put(game, GRATE, LOC_SW, 0);
+    put(game, SIGN, LOC_SW, 0);
+    game.prop[SIGN as usize] = ENDGAME_SIGN;
+    stash(game, SNAKE, LOC_SW, SNAKE_CHASED);
+    stash(game, BIRD, LOC_SW, BIRD_CAGED);
+    stash(game, CAGE, LOC_SW, STATE_FOUND);
+    stash(game, ROD2, LOC_SW, STATE_FOUND);
+    stash(game, PILLOW, LOC_SW, STATE_FOUND);
+
+    stash(game, MIRROR, LOC_NE, STATE_FOUND);
+    game.fixed[MIRROR as usize] = LOC_SW;
+
+    for obj in 1..=NOBJECTS {
+        if game.toting(obj) {
+            destroy(game, obj);
+        }
+    }
+
+    rspeak(game, CAVE_CLOSED);
+    game.closed = true;
 }
 
 /// Print out descriptions of objects at this location. If not closing and
@@ -1017,7 +1037,7 @@ fn listobjects(game: &mut Game) {
     }
     game.abbrev[game.loc as usize] += 1;
     let mut i = game.atloc[game.loc as usize];
-    while i != 0 {
+    while i != NO_OBJECT {
         let next = game.link[i as usize];
         let obj = if i > NOBJECTS { i - NOBJECTS } else { i };
         i = next;
@@ -1137,7 +1157,7 @@ fn preprocess_command(game: &mut Game, command: &mut Command) -> bool {
 /// Actually execute the move to the new location and dwarf movement.
 fn do_move(game: &mut Game) -> bool {
     // Can't leave cave once it's closing (except by main office).
-    if outside(game.newloc) && game.newloc != 0 && game.closng {
+    if outside(game.newloc) && game.newloc != LOC_NOWHERE && game.closng {
         rspeak(game, EXIT_CLOSED);
         game.newloc = game.loc;
         if !game.panic {
@@ -1179,6 +1199,40 @@ fn do_move(game: &mut Game) -> bool {
     true
 }
 
+/// If closing time, check for any objects being toted with game.prop < 0
+/// and stash them. This way objects won't be described until they've been
+/// picked up and put down separate from their respective piles.
+fn stash_carried_objects(game: &mut Game) {
+    if game.prop[OYSTER as usize] < 0 && game.toting(OYSTER) {
+        pspeak(game, OYSTER, SpeakType::Look, true, 1);
+    }
+    for obj in 1..=NOBJECTS {
+        if game.toting(obj) && game.prop[obj as usize] < 0 {
+            game.prop[obj as usize] = game.stashed(obj);
+        }
+    }
+}
+
+/// How many times the player may type a long-winded command before being
+/// told the shortcut.
+const SHORTCUT_HINT_THRESHOLD: i32 = 10;
+
+/// Give the user hints of shortcuts.
+fn hint_shortcuts(game: &mut Game, command: &Command) {
+    if command.word[0].raw.eq_ignore_ascii_case("west") {
+        game.iwest += 1;
+        if game.iwest == SHORTCUT_HINT_THRESHOLD {
+            rspeak(game, W_IS_WEST);
+        }
+    }
+    if command.word[0].raw.eq_ignore_ascii_case("go") && command.word[1].id != WORD_EMPTY {
+        game.igo += 1;
+        if game.igo == SHORTCUT_HINT_THRESHOLD {
+            rspeak(game, GO_UNNEEDED);
+        }
+    }
+}
+
 /// Get and execute a command. Returns false at end of input.
 fn do_command(game: &mut Game, command: &mut Command) -> bool {
     clear_command(game, command);
@@ -1199,18 +1253,7 @@ fn do_command(game: &mut Game, command: &mut Command) -> bool {
         clear_command(game, command);
         while command.state <= CommandState::Given {
             if game.closed {
-                // If closing time, check for any objects being toted with
-                // game.prop < 0 and stash them. This way objects won't be
-                // described until they've been picked up and put down
-                // separate from their respective piles.
-                if game.prop[OYSTER as usize] < 0 && game.toting(OYSTER) {
-                    pspeak(game, OYSTER, SpeakType::Look, true, 1);
-                }
-                for obj in 1..=NOBJECTS {
-                    if game.toting(obj) && game.prop[obj as usize] < 0 {
-                        game.prop[obj as usize] = game.stashed(obj);
-                    }
-                }
+                stash_carried_objects(game);
             }
 
             // Check to see if the room is dark. If the knife is here, and
@@ -1251,21 +1294,7 @@ fn do_command(game: &mut Game, command: &mut Command) -> bool {
                     continue;
                 }
 
-                // Give the user hints of shortcuts.
-                if command.word[0].raw.eq_ignore_ascii_case("west") {
-                    game.iwest += 1;
-                    if game.iwest == 10 {
-                        rspeak(game, W_IS_WEST);
-                    }
-                }
-                if command.word[0].raw.eq_ignore_ascii_case("go")
-                    && command.word[1].id != WORD_EMPTY
-                {
-                    game.igo += 1;
-                    if game.igo == 10 {
-                        rspeak(game, GO_UNNEEDED);
-                    }
-                }
+                hint_shortcuts(game, command);
 
                 match command.word[0].kind {
                     WordType::Motion => {
