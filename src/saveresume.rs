@@ -14,13 +14,12 @@
 //! | 16     | the `Game` fields, see `write_game`                |
 
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::advent::*;
 use super::dungeon::*;
-use super::misc::read_line;
-use super::misc::{rspeak, rspeak_with, yes};
+use super::misc::{read_line, rspeak, rspeak_with, yes};
 
 /// Bump on save format change.
 ///
@@ -32,18 +31,20 @@ pub const VRSION: i32 = 29;
 /// Size in bytes of a save file.
 const SAVE_SIZE: usize = 3192;
 
+/// The `mode` field of every save file.
+const SAVE_MODE: i32 = -1;
+
 /// Write the game to `out` as a save file. No input or output from the
-/// user. A `version` of 0 means the current version.
-pub fn savefile(game: &Game, out: &mut impl Write, version: i32) -> std::io::Result<()> {
+/// user. A `version` of None means the current version.
+pub fn savefile(game: &Game, out: &mut impl Write, version: Option<i32>) -> io::Result<()> {
     let savetime = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
-    let version = if version == 0 { VRSION } else { version };
 
     let mut w = Writer(Vec::with_capacity(SAVE_SIZE));
-    w.0.extend_from_slice(&savetime.to_le_bytes());
-    w.i32(-1); // mode
-    w.i32(version);
+    w.i64(savetime);
+    w.i32(SAVE_MODE);
+    w.i32(version.unwrap_or(VRSION));
     write_game(&mut w, game);
     debug_assert_eq!(w.0.len(), SAVE_SIZE);
     out.write_all(&w.0)
@@ -54,28 +55,17 @@ pub fn savefile(game: &Game, out: &mut impl Write, version: i32) -> std::io::Res
 /// over after learning zzword).
 pub fn suspend(game: &mut Game) -> PhaseCode {
     rspeak(game, SUSPEND_WARNING);
-    if !yes(
-        game,
-        ARBITRARY_MESSAGES[THIS_ACCEPTABLE as usize],
-        ARBITRARY_MESSAGES[OK_MAN as usize],
-        ARBITRARY_MESSAGES[OK_MAN as usize],
-    ) {
+    if !is_acceptable(game) {
         return PhaseCode::ClearObj;
     }
     game.saved += 5;
 
-    let mut file = loop {
-        let Some(name) = read_line("\nFile name: ") else {
-            return PhaseCode::Top;
-        };
-        match File::create(&name) {
-            Ok(file) => break file,
-            Err(_) => println!("Can't open file {name}, try again."),
-        }
+    let Some(mut file) = prompt_for_file(|name| File::create(name)) else {
+        return PhaseCode::Top;
     };
 
     // As in the original, a failed write goes unreported.
-    let _ = savefile(game, &mut file, VRSION);
+    let _ = savefile(game, &mut file, None);
     drop(file);
     rspeak(game, RESUME_HELP);
     exit(0)
@@ -85,27 +75,37 @@ pub fn suspend(game: &mut Game) -> PhaseCode {
 pub fn resume(game: &mut Game) -> PhaseCode {
     if game.loc != LOC_START || game.abbrev[LOC_START as usize] != 1 {
         rspeak(game, RESUME_ABANDON);
-        if !yes(
-            game,
-            ARBITRARY_MESSAGES[THIS_ACCEPTABLE as usize],
-            ARBITRARY_MESSAGES[OK_MAN as usize],
-            ARBITRARY_MESSAGES[OK_MAN as usize],
-        ) {
+        if !is_acceptable(game) {
             return PhaseCode::ClearObj;
         }
     }
 
-    let file = loop {
-        let Some(name) = read_line("\nFile name: ") else {
-            return PhaseCode::Top;
-        };
-        match File::open(&name) {
-            Ok(file) => break file,
+    let Some(file) = prompt_for_file(|name| File::open(name)) else {
+        return PhaseCode::Top;
+    };
+    restore(game, file)
+}
+
+/// Ask whether the player accepts the consequences just described.
+fn is_acceptable(game: &mut Game) -> bool {
+    yes(
+        game,
+        ARBITRARY_MESSAGES[THIS_ACCEPTABLE as usize],
+        ARBITRARY_MESSAGES[OK_MAN as usize],
+        ARBITRARY_MESSAGES[OK_MAN as usize],
+    )
+}
+
+/// Prompt for a file name until `open` succeeds on it. None if input runs
+/// out first.
+fn prompt_for_file(open: impl Fn(&str) -> io::Result<File>) -> Option<File> {
+    loop {
+        let name = read_line("\nFile name: ")?;
+        match open(&name) {
+            Ok(file) => return Some(file),
             Err(_) => println!("Can't open file {name}, try again."),
         }
-    };
-
-    restore(game, file)
+    }
 }
 
 /// Read and restore game state from a save file, assuming sane initial
@@ -117,7 +117,8 @@ pub fn restore(game: &mut Game, mut input: impl Read) -> PhaseCode {
     let _ = input.by_ref().take(SAVE_SIZE as u64).read_to_end(&mut buf);
     buf.resize(SAVE_SIZE, 0);
 
-    let mut r = Reader { buf: &buf, pos: 8 }; // skip savetime
+    let mut r = Reader { buf: &buf, pos: 0 };
+    let _savetime = r.i64();
     let _mode = r.i32();
     let version = r.i32();
 
@@ -203,15 +204,16 @@ pub fn is_valid(valgame: &Game) -> bool {
         if (STATE_NOTFOUND..=1).contains(&prop) {
             continue;
         }
+        let obj = obj as Obj;
         // There are multiple different states for these, but it's
         // convenient to clump them together.
         let multistate = matches!(
-            obj as Obj,
+            obj,
             RUG | DRAGON | BIRD | BOTTLE | PLANT | PLANT2 | TROLL | URN | EGGS | VASE | CHAIN
         );
         // As in the original, any of these objects is also accepted
         // whenever the bear is contented or dead.
-        let ok = (multistate && prop == 2) || ((multistate || obj as Obj == BEAR) && bear_tamed);
+        let ok = (multistate && prop == 2) || ((multistate || obj == BEAR) && bear_tamed);
         if !ok {
             return false;
         }
@@ -230,8 +232,16 @@ pub fn is_valid(valgame: &Game) -> bool {
 struct Writer(Vec<u8>);
 
 impl Writer {
+    fn bytes(&mut self, bytes: &[u8]) {
+        self.0.extend_from_slice(bytes);
+    }
+
+    fn i64(&mut self, v: i64) {
+        self.bytes(&v.to_le_bytes());
+    }
+
     fn i32(&mut self, v: i32) {
-        self.0.extend_from_slice(&v.to_le_bytes());
+        self.bytes(&v.to_le_bytes());
     }
 
     fn bool(&mut self, b: bool) {
@@ -259,6 +269,10 @@ impl Reader<'_> {
         let bytes = self.buf[self.pos..self.pos + N].try_into().unwrap();
         self.pos += N;
         bytes
+    }
+
+    fn i64(&mut self) -> i64 {
+        i64::from_le_bytes(self.bytes())
     }
 
     fn i32(&mut self) -> i32 {
@@ -324,8 +338,8 @@ fn write_game(w: &mut Writer, game: &Game) {
     let mut zzword = [0u8; TOKLEN + 1];
     let len = game.zzword.len().min(TOKLEN);
     zzword[..len].copy_from_slice(&game.zzword.as_bytes()[..len]);
-    w.0.extend(zzword);
-    w.0.extend([0, 0]); // padding to align the arrays
+    w.bytes(&zzword);
+    w.bytes(&[0, 0]); // padding to align the arrays
     w.i32s(&game.abbrev);
     w.i32s(&game.atloc);
     w.bools_as_i32s(&game.dseen);
