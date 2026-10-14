@@ -110,12 +110,13 @@ pub fn pspeak(game: &Game, obj: Obj, mode: SpeakType, blank: bool, skip: i32) {
 /// Like `pspeak`, filling the message's specifiers from `args`.
 pub fn pspeak_with(game: &Game, obj: Obj, mode: SpeakType, blank: bool, skip: i32, args: &[Arg]) {
     let object = &OBJECTS[obj as usize];
+    let skip = skip as usize;
     let msg = match mode {
         SpeakType::Touch => object.inventory,
-        SpeakType::Look => object.descriptions[skip as usize],
-        SpeakType::Hear => object.sounds[skip as usize],
-        SpeakType::Study => object.texts[skip as usize],
-        SpeakType::Change => object.changes[skip as usize],
+        SpeakType::Look => object.descriptions[skip],
+        SpeakType::Hear => object.sounds[skip],
+        SpeakType::Study => object.texts[skip],
+        SpeakType::Change => object.changes[skip],
     };
     vspeak(game, msg, blank, args);
 }
@@ -187,16 +188,25 @@ fn parse_yes_no(reply: &str) -> Option<bool> {
     }
 }
 
+/// Read one reply and interpret it as yes/no, asking the player to answer
+/// properly if it is neither. Exits at end of input.
+fn read_yes_no(game: &mut Game) -> Option<bool> {
+    // Should be unreachable: input should never run out here.
+    let Some(reply) = get_input(game) else {
+        exit(0);
+    };
+    let answer = parse_yes_no(&reply);
+    if answer.is_none() {
+        rspeak(game, PLEASE_ANSWER);
+    }
+    answer
+}
+
 /// Wait for a yes/no answer, without asking a question first.
 pub fn silent_yes(game: &mut Game) -> bool {
     loop {
-        // Should be unreachable: input should never run out here.
-        let Some(reply) = get_input(game) else {
-            exit(0);
-        };
-        match parse_yes_no(&reply) {
-            Some(answer) => return answer,
-            None => rspeak(game, PLEASE_ANSWER),
+        if let Some(answer) = read_yes_no(game) {
+            return answer;
         }
     }
 }
@@ -212,21 +222,9 @@ pub fn yes(
 ) -> bool {
     loop {
         speak(game, question);
-
-        // Should be unreachable: input should never run out here.
-        let Some(reply) = get_input(game) else {
-            exit(0);
-        };
-        match parse_yes_no(&reply) {
-            Some(true) => {
-                speak(game, yes_response);
-                return true;
-            }
-            Some(false) => {
-                speak(game, no_response);
-                return false;
-            }
-            None => rspeak(game, PLEASE_ANSWER),
+        if let Some(answer) = read_yes_no(game) {
+            speak(game, if answer { yes_response } else { no_response });
+            return answer;
         }
     }
 }
@@ -242,6 +240,14 @@ fn token_matches(word: &str, vocab: &str) -> bool {
     significant(word).eq_ignore_ascii_case(significant(vocab))
 }
 
+/// Return the index of the first entry in `table` whose word list (as given
+/// by `words_of`) contains `word`.
+fn find_word<T>(table: &[T], words_of: fn(&T) -> &[&str], word: &str) -> Option<usize> {
+    table
+        .iter()
+        .position(|entry| words_of(entry).iter().any(|w| token_matches(word, w)))
+}
+
 /// In oldstyle mode, single letters in IGNORE are not abbreviations for
 /// motions or actions.
 fn ignored_abbreviation(game: &Game, word: &str) -> bool {
@@ -253,18 +259,12 @@ fn get_motion_vocab_id(game: &Game, word: &str) -> Option<Vocab> {
     if ignored_abbreviation(game, word) {
         return None;
     }
-    MOTIONS
-        .iter()
-        .position(|m| m.words.iter().any(|w| token_matches(word, w)))
-        .map(|i| i as Vocab)
+    find_word(&MOTIONS, |m| m.words, word).map(|i| i as Vocab)
 }
 
 /// Return the first object number that has `word` as one of its words.
 fn get_object_vocab_id(word: &str) -> Option<Obj> {
-    OBJECTS
-        .iter()
-        .position(|o| o.words.iter().any(|w| token_matches(word, w)))
-        .map(|i| i as Obj)
+    find_word(&OBJECTS, |o| o.words, word).map(|i| i as Obj)
 }
 
 /// Return the first action number that has `word` as one of its words.
@@ -272,10 +272,7 @@ fn get_action_vocab_id(game: &Game, word: &str) -> Option<Verb> {
     if ignored_abbreviation(game, word) {
         return None;
     }
-    ACTIONS
-        .iter()
-        .position(|a| a.words.iter().any(|w| token_matches(word, w)))
-        .map(|i| i as Verb)
+    find_word(&ACTIONS, |a| a.words, word).map(|i| i as Verb)
 }
 
 /// True if `word` is an optionally negative decimal integer.
@@ -392,10 +389,10 @@ pub fn clear_command(game: &mut Game, cmd: &mut Command) {
 /// being to get the object to the front of the chain of things at its
 /// location.
 pub fn juggle(game: &mut Game, object: Obj) {
-    let i = game.place[object as usize];
-    let j = game.fixed[object as usize];
-    move_object(game, object, i);
-    move_object(game, object + NOBJECTS, j);
+    let place = game.place[object as usize];
+    let fixed = game.fixed[object as usize];
+    move_object(game, object, place);
+    move_object(game, object + NOBJECTS, fixed);
 }
 
 /// Place any object anywhere by picking it up and dropping it. May already
@@ -447,15 +444,17 @@ pub fn carry(game: &mut Game, object: Obj, where_: Loc) {
             game.holdng += 1;
         }
     }
+    // Unlink the object from the chain of things at `where_`.
+    let next = game.link[object as usize];
     if game.atloc[where_ as usize] == object {
-        game.atloc[where_ as usize] = game.link[object as usize];
+        game.atloc[where_ as usize] = next;
         return;
     }
-    let mut temp = game.atloc[where_ as usize];
-    while game.link[temp as usize] != object {
-        temp = game.link[temp as usize];
+    let mut prev = game.atloc[where_ as usize];
+    while game.link[prev as usize] != object {
+        prev = game.link[prev as usize];
     }
-    game.link[temp as usize] = game.link[object as usize];
+    game.link[prev as usize] = next;
 }
 
 /// Place an object at a given location, prefixing it onto the game.atloc
@@ -487,26 +486,22 @@ pub fn atdwrf(game: &Game, where_: Loc) -> i32 {
     if game.dflag < 2 {
         return 0;
     }
-    let mut at = -1;
-    for i in 1..NDWARVES {
-        if game.dloc[i] == where_ {
-            return i as i32;
-        }
-        if game.dloc[i] != 0 {
-            at = 0;
-        }
+    let dwarves = &game.dloc[1..NDWARVES];
+    if let Some(i) = dwarves.iter().position(|&dloc| dloc == where_) {
+        return i as i32 + 1;
     }
-    at
+    if dwarves.iter().all(|&dloc| dloc == 0) {
+        -1
+    } else {
+        0
+    }
 }
 
 /*  Utility routines (set_seed, get_next_lcg_value, randrange) */
 
 /// Set the LCG seed, then generate the Z'ZZZ word from it.
 pub fn set_seed(game: &mut Game, seedval: i32) {
-    game.lcg_x = (i64::from(seedval) % LCG_M) as i32;
-    if game.lcg_x < 0 {
-        game.lcg_x += LCG_M as i32;
-    }
+    game.lcg_x = i64::from(seedval).rem_euclid(LCG_M) as i32;
     let mut zzword: String = (0..TOKLEN)
         .map(|_| char::from(b'A' + randrange(game, 26) as u8))
         .collect();
