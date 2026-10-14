@@ -36,8 +36,7 @@ pub struct Score {
 /// Points can also be deducted for using hints or too many turns, or for
 /// saving intermediate positions.
 pub fn score(game: &Game, mode: Termination) -> Score {
-    let mut points = 0;
-    let mut max = 0;
+    let mut tally = Score { points: 0, max: 0 };
 
     // First tally up the treasures. Must be in building and not broken.
     // Give the poor guy 2 points just for finding each treasure.
@@ -51,12 +50,12 @@ pub fn score(game: &Game, mode: Termination) -> Score {
             std::cmp::Ordering::Greater => 16,
         };
         if game.prop[i] > STATE_NOTFOUND {
-            points += 2;
+            tally.points += 2;
         }
         if game.place[i] == LOC_BUILDING && game.prop[i] == STATE_FOUND {
-            points += worth - 2;
+            tally.points += worth - 2;
         }
-        max += worth;
+        tally.max += worth;
     }
 
     // Now look at how they finished and how far they got. NDEATHS and
@@ -64,74 +63,79 @@ pub fn score(game: &Game, mode: Termination) -> Score {
     // they ever got suitably deep into the cave. game.closng still indicates
     // whether they reached the endgame. And if they got as far as "cave
     // closed" (indicated by game.closed), then the bonus depends on how.
-    points += (NDEATHS - game.numdie) * 10;
-    max += NDEATHS * 10;
-    if mode == Termination::EndGame {
-        points += 4;
-    }
-    max += 4;
-    if game.dflag != 0 {
-        points += 25;
-    }
-    max += 25;
-    if game.closng {
-        points += 25;
-    }
-    max += 25;
+    tally.points += (NDEATHS - game.numdie) * 10;
+    tally.max += NDEATHS * 10;
+    tally.award(mode == Termination::EndGame, 4);
+    tally.award(game.dflag != 0, 25);
+    tally.award(game.closng, 25);
     if game.closed {
-        points += match game.bonus {
+        tally.points += match game.bonus {
             ScoreBonus::None => 10,
             ScoreBonus::Splatter => 25,
             ScoreBonus::Defeat => 30,
             ScoreBonus::Victory => 45,
         };
     }
-    max += 45;
+    tally.max += 45;
 
     // Did they come to Witt's End as they should?
-    if game.place[MAGAZINE as usize] == LOC_WITTSEND {
-        points += 1;
-    }
-    max += 1;
+    tally.award(game.place[MAGAZINE as usize] == LOC_WITTSEND, 1);
 
     // Round it off.
-    points += 2;
-    max += 2;
+    tally.award(true, 2);
 
     // Deduct for hints/turns/saves. Hints < 4 are special; see database desc.
-    for (hint, &hinted) in HINTS.iter().zip(&game.hinted) {
-        if hinted {
-            points -= hint.penalty;
-        }
-    }
+    tally.points -= HINTS
+        .iter()
+        .zip(&game.hinted)
+        .filter(|&(_, &hinted)| hinted)
+        .map(|(hint, _)| hint.penalty)
+        .sum::<i32>();
     if game.novice {
-        points -= 5;
+        tally.points -= 5;
     }
     if game.clshnt {
-        points -= 10;
+        tally.points -= 10;
     }
-    points -= game.trnluz + game.saved;
+    tally.points -= game.trnluz + game.saved;
 
     // Report it if that's what the player asked for.
     if mode == Termination::ScoreGame {
-        rspeak_with(
-            game,
-            GARNERED_POINTS,
-            &[
-                points.into(),
-                max.into(),
-                game.turns.into(),
-                game.turns.into(),
-            ],
-        );
+        report(game, GARNERED_POINTS, tally);
     }
 
-    Score { points, max }
+    tally
+}
+
+impl Score {
+    /// Add `worth` to the maximum, and to the points too if `earned`.
+    fn award(&mut self, earned: bool, worth: i32) {
+        if earned {
+            self.points += worth;
+        }
+        self.max += worth;
+    }
+}
+
+/// Print a score message, which takes points, maximum, and turns (twice,
+/// for pluralization).
+fn report(game: &Game, msg: Vocab, score: Score) {
+    rspeak_with(
+        game,
+        msg,
+        &[
+            score.points.into(),
+            score.max.into(),
+            game.turns.into(),
+            game.turns.into(),
+        ],
+    );
 }
 
 /// End of game. Let's tell them all about it.
 pub fn terminate(game: &Game, mode: Termination) -> ! {
-    let Score { points, max } = score(game, mode);
+    let total = score(game, mode);
+    let Score { points, max } = total;
 
     if points + game.trnluz + 1 >= max && game.trnluz != 0 {
         rspeak(game, TOOK_LONG);
@@ -139,16 +143,7 @@ pub fn terminate(game: &Game, mode: Termination) -> ! {
     if points + game.saved + 1 >= max && game.saved != 0 {
         rspeak(game, WITHOUT_SUSPENDS);
     }
-    rspeak_with(
-        game,
-        TOTAL_SCORE,
-        &[
-            points.into(),
-            max.into(),
-            game.turns.into(),
-            game.turns.into(),
-        ],
-    );
+    report(game, TOTAL_SCORE, total);
 
     let rank = CLASSES[1..=NCLASSES]
         .iter()
