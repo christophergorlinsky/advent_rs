@@ -1,0 +1,2 @@
+# Expected output and save files must stay byte-for-byte as they are.
+tests/games/* -text

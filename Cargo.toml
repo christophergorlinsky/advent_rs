@@ -1,19 +1,15 @@
-[workspace]
-members = [
-]
 [package]
 name = "advent_rs"
-authors = ["C2Rust"]
-version = "0.0.0"
-publish = false
+description = "Colossal Cave Adventure (Open Adventure 1.9) in safe Rust"
+version = "1.9.0"
 edition = "2021"
-autobins = false
+rust-version = "1.74"
+license = "BSD-2-Clause"
+publish = false
 
-[lib]
-name = "advent_rs"
-path = "src/lib.rs"
+[lints.rust]
+unsafe_code = "forbid"
 
 [[bin]]
+name = "advent"
 path = "src/main.rs"
-name = "main"
-
