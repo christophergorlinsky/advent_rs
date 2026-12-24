@@ -37,7 +37,7 @@ fn usage(program: &str) -> ! {
 
 /// Parse options the way getopt(3) would with the option string "l:or:".
 fn parse_options() -> Options {
-    let mut args = std::env::args();
+    let mut args = std::env::args_os().map(|arg| arg.to_string_lossy().into_owned());
     let program = args.next().unwrap_or_else(|| "advent".into());
     let mut options = Options {
         logfile: None,
@@ -243,7 +243,7 @@ fn checkhints(game: &mut Game) {
             ARBITRARY_MESSAGES[OK_MAN as usize],
         );
         if game.hinted[hint] && game.limit > WARNTIME {
-            game.limit += WARNTIME * penalty;
+            game.limit = game.limit.saturating_add(WARNTIME * penalty);
         }
     }
 }
@@ -526,7 +526,7 @@ fn dwarfmove(game: &mut Game) -> bool {
 /// help them if they try to xyzzy back into the cave without the lamp!).
 /// game.oldloc is zapped so they can't just "retreat".
 fn croak(game: &mut Game) {
-    let obituary = OBITUARIES[game.numdie as usize];
+    let obituary = OBITUARIES[game.numdie.max(0) as usize];
 
     game.numdie += 1;
 
@@ -853,7 +853,7 @@ fn troll_bridge(game: &mut Game) {
 /// Check game limit and lamp timers.
 fn lampcheck(game: &mut Game) {
     if game.prop[LAMP as usize] == LAMP_BRIGHT {
-        game.limit -= 1;
+        game.limit = game.limit.saturating_sub(1);
     }
 
     // Another way we can force an end to things is by having the lamp give

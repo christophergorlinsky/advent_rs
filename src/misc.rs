@@ -73,14 +73,22 @@ fn render(game: &Game, msg: &str, args: &[Arg]) -> String {
     out
 }
 
+/// Print a line to standard output. If nobody is reading any more (as in
+/// `advent | head`), end the program quietly instead of panicking.
+pub fn print_line(line: &str) {
+    if writeln!(io::stdout(), "{line}").is_err() {
+        std::process::exit(1);
+    }
+}
+
 fn vspeak(game: &Game, msg: Option<&str>, blank: bool, args: &[Arg]) {
     let Some(msg) = msg.filter(|m| !m.is_empty()) else {
         return;
     };
     if blank {
-        println!();
+        print_line("");
     }
-    println!("{}", render(game, msg, args));
+    print_line(&render(game, msg, args));
 }
 
 /// Print a message preceded by a blank line. Does nothing for a missing or
@@ -98,11 +106,13 @@ pub fn speak_with(game: &Game, msg: Option<&str>, args: &[Arg]) {
 /// Unlike `rspeak`, no other substitutions are made.
 pub fn sspeak(msg: Vocab, word: &str) {
     let template = ARBITRARY_MESSAGES[msg as usize].unwrap_or_default();
-    println!();
-    println!("{}", template.replacen("%s", word, 1));
+    print_line("");
+    print_line(&template.replacen("%s", word, 1));
 }
 
-/// Print the skip+1st message of the kind `mode` for object `obj`.
+/// Print the skip+1st message of the kind `mode` for object `obj`. Prints
+/// nothing if there is no such message, which only a doctored save file can
+/// bring about.
 pub fn pspeak(game: &Game, obj: Obj, mode: SpeakType, blank: bool, skip: i32) {
     pspeak_with(game, obj, mode, blank, skip, &[]);
 }
@@ -110,13 +120,13 @@ pub fn pspeak(game: &Game, obj: Obj, mode: SpeakType, blank: bool, skip: i32) {
 /// Like `pspeak`, filling the message's specifiers from `args`.
 pub fn pspeak_with(game: &Game, obj: Obj, mode: SpeakType, blank: bool, skip: i32, args: &[Arg]) {
     let object = &OBJECTS[obj as usize];
-    let skip = skip as usize;
+    let nth = |msgs: &[Option<&'static str>]| msgs.get(skip as usize).copied().flatten();
     let msg = match mode {
         SpeakType::Touch => object.inventory,
-        SpeakType::Look => object.descriptions[skip],
-        SpeakType::Hear => object.sounds[skip],
-        SpeakType::Study => object.texts[skip],
-        SpeakType::Change => object.changes[skip],
+        SpeakType::Look => nth(object.descriptions),
+        SpeakType::Hear => nth(object.sounds),
+        SpeakType::Study => nth(object.texts),
+        SpeakType::Change => nth(object.changes),
     };
     vspeak(game, msg, blank, args);
 }
@@ -145,6 +155,10 @@ pub fn read_line(prompt: &str) -> Option<String> {
         Ok(_) => {
             if line.last() == Some(&b'\n') {
                 line.pop();
+                // Windows line endings, so "\r" can't end up in a file name.
+                if line.last() == Some(&b'\r') {
+                    line.pop();
+                }
             }
             Some(String::from_utf8_lossy(&line).into_owned())
         }
@@ -158,7 +172,7 @@ pub fn get_input(game: &mut Game) -> Option<String> {
     let prompt = if game.settings.prompt { "> " } else { "" };
 
     // Print a blank line.
-    println!();
+    print_line("");
 
     let input = loop {
         let line = read_line(prompt)?;
@@ -168,7 +182,7 @@ pub fn get_input(game: &mut Game) -> Option<String> {
     };
 
     if !io::stdin().is_terminal() {
-        println!("{prompt}{input}");
+        print_line(&format!("{prompt}{input}"));
     }
     if let Some(logfp) = game.settings.logfp.as_mut() {
         let _ = writeln!(logfp, "{input}");
@@ -452,6 +466,10 @@ pub fn carry(game: &mut Game, object: Obj, where_: Loc) {
     }
     let mut prev = game.atloc[where_ as usize];
     while game.link[prev as usize] != object {
+        // Not in the chain at all; only a doctored save file does this.
+        if prev == NO_OBJECT {
+            return;
+        }
         prev = game.link[prev as usize];
     }
     game.link[prev as usize] = next;

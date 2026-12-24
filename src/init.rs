@@ -4,13 +4,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::advent::*;
 use super::dungeon::*;
-use super::misc::{drop, set_seed};
+use super::misc::{drop, print_line, set_seed};
 
 /// Set up a new game: seed the random number generator from the clock, place
 /// every object, and count the treasures. Returns the seed used.
 pub fn initialise(game: &mut Game) -> i32 {
     if game.settings.oldstyle {
-        println!("Initialising...");
+        print_line("Initialising...");
     }
 
     let seedval = clock_seed();

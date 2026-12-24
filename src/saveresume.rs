@@ -19,7 +19,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::advent::*;
 use super::dungeon::*;
-use super::misc::{read_line, rspeak, rspeak_with, yes};
+use super::misc::{print_line, read_line, rspeak, rspeak_with, yes};
 
 /// Bump on save format change.
 ///
@@ -30,6 +30,9 @@ pub const VRSION: i32 = 29;
 
 /// Size in bytes of a save file.
 const SAVE_SIZE: usize = 3192;
+
+/// No counter in a genuine save file gets anywhere near this.
+const MAX_COUNT: i32 = 1_000_000;
 
 /// The `mode` field of every save file.
 const SAVE_MODE: i32 = -1;
@@ -103,7 +106,7 @@ fn prompt_for_file(open: impl Fn(&str) -> io::Result<File>) -> Option<File> {
         let name = read_line("\nFile name: ")?;
         match open(&name) {
             Ok(file) => return Some(file),
-            Err(_) => println!("Can't open file {name}, try again."),
+            Err(_) => print_line(&format!("Can't open file {name}, try again.")),
         }
     }
 }
@@ -136,6 +139,8 @@ pub fn restore(game: &mut Game, mut input: impl Read) -> PhaseCode {
     } else if let Some(saved) = read_game(&mut r).filter(is_valid) {
         let settings = std::mem::take(&mut game.settings);
         *game = saved;
+        // Keep the random number generator in range.
+        game.lcg_x = i64::from(game.lcg_x).rem_euclid(LCG_M) as i32;
         game.settings = settings;
     }
     PhaseCode::Top
@@ -150,9 +155,6 @@ pub fn is_valid(valgame: &Game) -> bool {
     if valgame.abbnum == 0 {
         return false;
     }
-
-    // (The C version also normalised lcg_x here, but on a copy of the game,
-    // so it had no effect.)
 
     // Bounds check for locations.
     let loc_ok = |loc: Loc, min: Loc| (min..=NLOCATIONS).contains(&loc);
@@ -172,6 +174,31 @@ pub fn is_valid(valgame: &Game) -> bool {
         || !locs_ok(&valgame.odloc)
         || !locs_ok(&valgame.place)
         || !locs_ok(&valgame.fixed)
+    {
+        return false;
+    }
+
+    // Bounds check for counters, so that they can't overflow. (The lamp
+    // limit is left out: the "waste" command can legitimately make it huge.)
+    let counts = [
+        valgame.abbnum,
+        valgame.clock1,
+        valgame.clock2,
+        valgame.detail,
+        valgame.dflag,
+        valgame.holdng,
+        valgame.igo,
+        valgame.iwest,
+        valgame.numdie,
+        valgame.saved,
+        valgame.trnluz,
+        valgame.turns,
+    ];
+    if !counts
+        .iter()
+        .chain(&valgame.abbrev)
+        .chain(&valgame.hintlc)
+        .all(|count| (-MAX_COUNT..=MAX_COUNT).contains(count))
     {
         return false;
     }
@@ -225,7 +252,29 @@ pub fn is_valid(valgame: &Game) -> bool {
         objs.iter()
             .all(|obj| (NO_OBJECT..=NOBJECTS * 2).contains(obj))
     };
-    objs_ok(&valgame.atloc) && objs_ok(&valgame.link)
+    objs_ok(&valgame.atloc) && objs_ok(&valgame.link) && chains_ok(valgame)
+}
+
+/// Check that every object listed at a location is recorded as being there.
+/// This also means that the lists can't loop.
+fn chains_ok(game: &Game) -> bool {
+    let mut listed = [false; NOBJECTS as usize * 2 + 1];
+    for (loc, &first) in game.atloc.iter().enumerate() {
+        let mut obj = first;
+        while obj != NO_OBJECT {
+            let home = if obj > NOBJECTS {
+                game.fixed[(obj - NOBJECTS) as usize]
+            } else {
+                game.place[obj as usize]
+            };
+            if home != loc as Loc || listed[obj as usize] {
+                return false;
+            }
+            listed[obj as usize] = true;
+            obj = game.link[obj as usize];
+        }
+    }
+    true
 }
 
 /// Appends values in the save file's (little-endian) encoding.

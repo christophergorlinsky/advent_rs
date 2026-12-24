@@ -267,7 +267,12 @@ fn vcarry(game: &mut Game, verb: Verb, mut obj: Obj) -> PhaseCode {
         {
             return PhaseCode::Unknown;
         }
-        obj = first;
+        // The far end of a two-placed object is listed as obj + NOBJECTS.
+        obj = if first > NOBJECTS {
+            first - NOBJECTS
+        } else {
+            first
+        };
     }
 
     if game.toting(obj) {
@@ -1237,7 +1242,7 @@ fn seed(game: &mut Game, verb: Verb, arg: &str) -> PhaseCode {
 
 /// Burn turns.
 fn waste(game: &mut Game, verb: Verb, turns: Turn) -> PhaseCode {
-    game.limit -= turns;
+    game.limit = game.limit.saturating_sub(turns);
     speak_with(game, ACTIONS[verb as usize].message, &[game.limit.into()]);
     PhaseCode::Top
 }
